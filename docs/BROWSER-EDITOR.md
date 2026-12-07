@@ -1,0 +1,151 @@
+# Run MrBizNTech Editor on your Mac or in a browser
+
+The browser editor is a working single-user assembly tool. It accepts batches of
+raw video, music and recorded voiceover; lets you set order, in/out points,
+framing, transitions and volume; then renders a synced MP4 for review/download.
+Everything runs on the computer hosting the editor. No AI or generation API key
+is needed. The original HyperFrames workflows remain available separately.
+
+## Mac: first launch
+
+Install Node.js 22+ and FFmpeg (which includes ffprobe). With
+[Homebrew](https://brew.sh/) installed:
+
+```sh
+brew install node ffmpeg
+git clone https://github.com/DCOAW/MrBizNTech-Video-Editor.git
+cd MrBizNTech-Video-Editor
+npm run editor:check
+npm start
+```
+
+If you already cloned this repository, update your `main` branch after the PR is
+merged, then run `npm start` in the repository folder. The editor opens your
+browser at **http://localhost:4173**; open that address manually if needed.
+Keep Terminal open while editing or rendering. Stop with Ctrl+C. Restart with
+the same command to return to your saved projects.
+
+The browser editor uses Node's built-in modules. `npm ci` is not required just
+to launch it. Install dependencies with `npm ci` for the original kit's
+HyperFrames editing, rendering, Playwright and development checks.
+
+Optional Finder launcher: double-click `scripts/Start-Editor.command`. If it is
+not executable, run `chmod +x scripts/Start-Editor.command` first. If Terminal
+cannot find Homebrew's Node, open a fresh Terminal and use `npm start` instead.
+
+## Browser: GitHub Codespaces
+
+1. Open your fork on GitHub and select the branch containing this change (or
+   `main` after it is merged).
+2. Choose **Code → Codespaces → Create codespace**. Use this repository's
+   `MrBizNTech Video Editor` dev-container configuration.
+3. Wait for post-creation setup to finish. It installs FFmpeg and npm dependencies.
+4. In the Codespaces terminal, run `npm start`.
+5. Open port **4173** in the **Ports** panel or its launch notification.
+6. Keep the forwarded port **private**. Access it while signed into your GitHub
+   account. Stop the codespace when finished to conserve compute usage.
+
+The Node server still performs the render; this is not a browser-only WebAssembly
+app. A static GitHub Pages deployment cannot run it. Codespaces setup has been
+provided as configuration; the container itself must build on GitHub. Its compute
+and storage quotas/billing are separate from this repository. Uploaded podcasts
+and intermediate renders consume disk space. Download important sources and
+outputs before deleting a codespace; private media is deliberately not in Git.
+
+## Your editing process
+
+1. **New project:** give the story a name.
+2. **Footage:** upload multiple clips. Drag them or use the up/down arrows to set
+   order. Enter in/out points in seconds if needed. Removing a clip removes it
+   from the sequence, not from the source library; you can restore it later.
+3. **Sound:** upload optional background music and recorded voiceover. Adjust
+   levels and narration start time. Original clip audio is retained at 100% by
+   default; set it to 0% for a narration-only montage. Music ducking lowers the
+   bed under the audible speech mix. Short music tracks loop and fade at the
+   beginning/end. Previously uploaded tracks can be selected again.
+4. **Edit:** choose an assembly mode, output frame, framing, transition and quality.
+   Draft outputs are 540×960 / 960×540 / 540×540; Full HD outputs are
+   1080×1920 / 1920×1080 / 1080×1080, all at 30fps.
+5. **Preview edit plan:** check the planned length, tracks, applied notes and
+   warnings before rendering. Transition overlap shortens a joined sequence.
+6. **Generate draft:** watch actual render stages and progress. One worker runs
+   jobs in order. You can cancel a queued/running draft.
+7. **Review:** play and scrub the encoded MP4, then download it. Check speech,
+   joins, frame boundaries and captions before sharing.
+8. **Revise:** add or replace music/narration or change settings and generate a new
+   draft. Each version snapshots its inputs/settings. Existing versions remain
+   unchanged. A running job uses the snapshot from when it started.
+
+### Assembly modes
+
+| Mode | What it does |
+| --- | --- |
+| Join selected clips | Keeps the selected in/out ranges in your chosen order. |
+| Fit voiceover | Uses narration length plus its start offset as the target. Trims each selected clip proportionally from its in point. |
+| Fit target length | Trims selected clips proportionally to the requested total duration. |
+
+Fit modes require enough footage including transition overlap. The editor asks
+you to shorten the target or add clips when necessary. It does not repeat video,
+invent scenes or change speech speed to fill gaps. Narration that would be cut
+off is rejected. Fit mode is a timing tool, not semantic highlight selection.
+
+### Transition directions
+
+The note field recognizes **clean cuts**, **hard cuts**, **soft crossfades**,
+**dissolve**, **wipe left**, **slide left**, **mute original audio** and
+**lower music**. One transition type applies to every join. Multiple transition
+styles in a note leave the dropdown choice in effect and produce a warning.
+Other instructions are saved as notes; the app does not silently claim to have
+performed AI editing. The plan lists the phrases actually applied.
+
+Optional SRT uploads are burned into the output and downloadable with that
+version. Their timestamps must already match the final edit. This version does
+not create transcripts, retime SRT from raw clips, match scenes to narration,
+detect music beats, track faces, generate voiceover, or publish to social accounts.
+Use the existing agent-guided tools for creative work outside this assembly flow.
+
+## Storage, limits and recovery
+
+- Local uploads and render versions are stored in ignored `.editor-data/`.
+  Original files are copied; they are not modified or committed to GitHub.
+- Uploads stream to disk. Default limit: **10 GiB per file**, **40 clips per
+  sequence**, **200 source files per project**, **two hours per render**. SRT
+  uploads are limited to 2 MB. More/longer media needs sufficient disk and time.
+- Video: MP4, MOV, MKV, WebM, M4V. Audio: WAV, MP3, M4A, AAC, FLAC, OGG or audio
+  from MP4/MOV/WebM. Camera codecs must be supported by your FFmpeg build. The
+  browser may not preview every original codec, but rendered H.264 MP4s are used
+  for final review. Uploads are probed and invalid files are rejected.
+- Intermediate normalized clips are kept per version for troubleshooting.
+  Back up `.editor-data/` with the editor stopped. It includes both private media
+  and saved projects. Keep the folder intact when moving it to another computer.
+- A stopped/restarted server marks unfinished renders as interrupted. Uploaded
+  files and completed outputs remain available. Generate a new draft to retry.
+- Port in use: `PORT=4174 npm start`. For a different data location, set
+  `EDITOR_DATA_DIR` to an absolute path before launch. To change the file limit,
+  set `EDITOR_MAX_UPLOAD_GB` to a positive number before launch.
+- FFmpeg errors appear in the Review screen. Missing tools: install FFmpeg,
+  reopen Terminal, run `npm run editor:check`, and restart the editor.
+- The server binds to loopback and checks mutation tokens/origins. It is intended
+  for a local browser or a private authenticated Codespaces port. It has no
+  multi-user authentication, public hosting or resumable upload service.
+
+## Development verification
+
+```sh
+npm ci
+npm run test:editor
+npm test
+npm run check
+```
+
+Optional headless browser smoke test: `npm run test:editor-ui`. It uses system
+Chromium/Chrome when available (or `EDITOR_BROWSER_PATH`), otherwise install a
+Playwright browser with `npx playwright install chromium`. It creates synthetic
+sources, tests the full screen flow and writes ignored evidence under
+`tmp/editor-qa/`. It does not upload or render personal footage.
+
+The editor tests cover planning, uploads, project snapshots, request protection,
+restart recovery and byte-range video streaming. Media integration tests render
+real synthetic footage/music/narration when FFmpeg is installed; otherwise they
+are explicitly skipped. A passing test is not approval of a user's creative
+edit: inspect and listen to the actual draft before publishing.

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark"><title>MrBizNTech — Editor Studio</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg"><link rel="stylesheet" href="/styles.css"><script type="module" src="/app.js"></script>
+</head>
+<body>
+  <div class="shell">
+    <aside class="sidebar">
+      <a class="brand" href="/" aria-label="MrBizNTech Editor home"><span class="brand-mark">DC<span>↗</span></span><span>MrBizNTech<small>EDITOR STUDIO</small></span></a>
+      <button class="primary new-project" id="new-project">＋ New project</button>
+      <div class="sidebar-label">YOUR WORKSPACE <span id="project-count">0</span></div>
+      <nav id="projects" aria-label="Projects"></nav>
+      <div class="sidebar-bottom"><span class="live-dot"></span> Local workspace<p>Your sources stay yours.<br>Every draft is a new version.</p><a href="https://github.com/DCOAW/MrBizNTech-Video-Editor" target="_blank" rel="noreferrer">Project & setup guide ↗</a></div>
+    </aside>
+    <div class="workspace">
+      <header class="topbar"><div class="breadcrumb">STUDIO <span>/</span> <span id="breadcrumb">WORKSPACE</span></div><div class="topbar-right"><span id="save-status" aria-live="polite"></span><span class="local-badge"><span class="live-dot"></span> YOUR PRIVATE EDIT</span></div></header>
+      <div id="system-notice" class="system-notice" hidden></div>
+      <main id="main"></main>
+      <div class="upload-progress" id="upload-progress" hidden role="status"><div><strong id="upload-label">Uploading</strong><button class="text-button" id="cancel-upload">Cancel</button></div><progress id="upload-meter" max="100" value="0"></progress><p id="upload-detail"></p></div>
+    </div>
+  </div>
+  <dialog id="project-dialog"><form id="project-form"><div class="eyebrow">A NEW STORY STARTS HERE</div><h2>Name your project.</h2><p>You can add footage, music and narration as you go.</p><label>Project name<input id="project-name" name="name" maxlength="100" placeholder="A day building new worlds" required autocomplete="off"></label><div class="dialog-actions"><button type="button" class="secondary" id="close-dialog">Cancel</button><button class="primary" type="submit">Create project ↗</button></div></form></dialog>
+  <dialog id="source-dialog"><button id="close-source" class="secondary">Close preview ×</button><h2 id="source-name"></h2><video id="source-video" controls playsinline></video><p class="muted">Source preview. Your original file is unchanged.</p></dialog>
+  <div id="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

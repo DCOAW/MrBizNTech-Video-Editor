@@ -1,17 +1,50 @@
 # MrBizNTech Video Editor
 
-Dennis Campbell's personal editing workspace, forked from Herk Edit Kit. Start
-with the [MrBizNTech workflow](docs/MRBIZNTECH-WORKFLOW.md) for off-camera footage,
-podcast highlights, full episodes and direct insights:
+Dennis Campbell's personal editing workspace, forked from Herk Edit Kit. The
+browser editor now joins raw clips, adds voiceover and background music, applies
+transitions and renders versioned MP4 drafts locally.
+
+## Launch the browser editor
+
+Install **Node.js 22+** and **FFmpeg / ffprobe**. On a Mac with Homebrew:
+
+```sh
+brew install node ffmpeg
+git clone https://github.com/DCOAW/MrBizNTech-Video-Editor.git
+cd MrBizNTech-Video-Editor
+npm start
+```
+
+Open **http://localhost:4173** if a browser does not open automatically. Keep the
+terminal running. The browser editor has no npm runtime dependencies, API keys
+or Chromium requirement; `npm ci` installs tools for the upstream HyperFrames
+workflows and full development checks when needed.
+
+Upload and order clips → add music / voiceover → choose timing and transitions
+→ generate → review / download. Music and narration can be replaced for the next
+draft without uploading the videos again. Optional SRT captions must already
+match the finished timeline. Uploads and renders stay under ignored `.editor-data/`.
+
+For browser-based development, create a GitHub Codespace using the included
+dev-container configuration, wait for setup, run `npm start`, then open forwarded
+port **4173**. Keep the port **private**. This is a local/private development
+tool, not a public multi-user hosting service.
+
+[Full Mac and Codespaces guide, features and limits](docs/BROWSER-EDITOR.md).
+
+## Agent-guided editing workflows
+
+For the existing off-camera, podcast and direct insight profiles, see the
+[MrBizNTech workflow](docs/MRBIZNTECH-WORKFLOW.md):
 
 ```sh
 npm run new-edit -- my-first-story --preset off-camera
 npm run new-edit -- podcast-highlights --preset podcast --source "raw-media/episode.mp4"
 ```
 
-These commands create local intake briefs and media folders. Editing, rendering,
-an upload dashboard and publishing are separate steps. The upstream kit and its
-examples are preserved below.
+These intake commands create briefs for agent-guided editing. They are separate
+from the runnable browser editor above. The upstream kit and examples are
+preserved below.
 
 ## Herk Edit Kit
 

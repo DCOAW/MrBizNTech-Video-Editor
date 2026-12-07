@@ -1,5 +1,9 @@
 # MrBizNTech editing baseline
 
+For batch uploads, music, voiceover and a runnable browser assembly tool, start
+with [BROWSER-EDITOR.md](BROWSER-EDITOR.md) and `npm start`. The guide below covers
+the separate agent-guided intake and creative editing profiles.
+
 This fork will support Dennis Campbell's interviews, real-world footage and
 podcasts across YouTube, Instagram Reels, TikTok, Threads and Facebook. Most
 incoming footage may have Dennis off camera. The first customization is a local
@@ -123,6 +127,8 @@ caption under 500 characters, including spaces, hashtags and emoji. Credit guest
 speakers correctly and do not manufacture a spoken CTA. Review the draft before
 publishing; publishing integrations are future work.
 
-Next implementation: upload/ingest interface, job persistence, chosen transcript
-provider, source-aware candidate selection, reviewed rendering and export
-bundles. They are not implemented by this baseline PR.
+The browser editor now implements upload/ingest, project persistence, deterministic
+clip assembly, audio mixing, render jobs and MP4 review/download. Automatic
+transcription, source-aware highlight/scene selection, beat detection and social
+publishing remain future work. The intake command above still only stages files
+and writes a brief.
