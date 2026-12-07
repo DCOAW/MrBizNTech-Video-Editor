@@ -1,0 +1,8 @@
+{
+  "name": "MrBizNTech Video Editor",
+  "image": "mcr.microsoft.com/devcontainers/javascript-node:1-22-bookworm",
+  "postCreateCommand": "sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg && npm ci",
+  "forwardPorts": [4173],
+  "portsAttributes": { "4173": { "label": "MrBizNTech Editor", "onAutoForward": "openBrowser" } },
+  "remoteUser": "node"
+}

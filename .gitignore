@@ -6,6 +6,7 @@
 *.pem
 *.key
 node_modules/
+.editor-data/
 raw-media/
 video-projects/
 renders/

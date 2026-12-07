@@ -1,0 +1,91 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { createEditorApp } from '../editor/server.mjs';
+import { probe, run } from '../editor/lib/media.mjs';
+
+const hasTools = ['ffmpeg', 'ffprobe'].every(command => spawnSync(command, ['-version'], { stdio: 'ignore' }).status === 0);
+
+test('real upload → mixed-aspect silent/audio clips → crossfade → voice/music/SRT → versioned MP4', { skip: !hasTools, timeout: 120000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'editor-render-'));
+  const make = (args, file) => run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args, file]);
+  const red = join(dir, 'red.mp4'), blue = join(dir, 'blue.mp4'), voice = join(dir, 'voice.wav'), music = join(dir, 'music.wav');
+  await make(['-f', 'lavfi', '-i', 'color=c=red:s=320x180:r=30:d=2', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=2', '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest'], red);
+  await make(['-f', 'lavfi', '-i', 'color=c=blue:s=180x320:r=24:d=2', '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p'], blue);
+  await make(['-f', 'lavfi', '-i', 'sine=frequency=880:duration=2.8'], voice);
+  await make(['-f', 'lavfi', '-i', 'sine=frequency=220:duration=1'], music);
+  const app = await createEditorApp({ dataDir: join(dir, 'store') });
+  await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => { await app.close(); await rm(dir, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${app.server.address().port}`, token = (await (await fetch(base + '/api/status')).json()).token;
+  async function request(path, method = 'GET', data) {
+    const r = await fetch(base + path, { method, headers: { 'x-editor-token': token, 'Content-Type': 'application/json' }, body: data === undefined ? undefined : JSON.stringify(data) });
+    const result = await r.json(); assert.ok(r.ok, JSON.stringify(result)); return result;
+  }
+  let p = await request('/api/projects', 'POST', { name: 'Actual media test' });
+  for (const [role, file] of [['video', red], ['video', blue], ['voiceover', voice], ['music', music]]) {
+    const r = await fetch(base + `/api/projects/${p.id}/assets?${new URLSearchParams({ role, name: role === 'video' ? `clip's ${role} ${file.endsWith('red.mp4') ? '一' : '二'}.mp4` : `${role}.wav` })}`, { method: 'POST', headers: { 'x-editor-token': token }, body: await readFile(file) });
+    const result = await r.json(); assert.equal(r.status, 201, JSON.stringify(result)); p = result;
+  }
+  const filters = await run('ffmpeg', ['-hide_banner', '-filters']);
+  const canCaption = /\bsubtitles\b/.test(filters);
+  if (canCaption) {
+    const r = await fetch(base + `/api/projects/${p.id}/assets?role=captions&name=captions.srt`, { method: 'POST', headers: { 'x-editor-token': token }, body: '1\n00:00:00,000 --> 00:00:01,000\nA real render.\n' });
+    assert.equal(r.status, 201); p = await r.json();
+  }
+  p.settings = { ...p.settings, transition: 'fade', transitionSeconds: 0.4, aspect: 'landscape', originalVolume: 0.3, musicVolume: 0.15, voiceStart: 0.2 };
+  await request(`/api/projects/${p.id}`, 'PATCH', { settings: p.settings });
+  const submitted = await request(`/api/projects/${p.id}/jobs`, 'POST'); const jobId = submitted.jobs[0].id;
+  // A later change must not alter the render snapshot already in flight.
+  await request(`/api/projects/${p.id}`, 'PATCH', { settings: { ...p.settings, musicVolume: 0.9 } });
+  let job;
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const current = await request(`/api/projects/${p.id}`); job = current.jobs.find(j => j.id === jobId);
+    if (['completed', 'failed', 'cancelled'].includes(job.status)) break;
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  assert.equal(job.status, 'completed', job.error);
+  assert.equal(job.plan.settings.musicVolume, 0.15); assert.equal(job.plan.segments.length, 2);
+  assert.equal(job.output.width, 960); assert.equal(job.output.height, 540); assert.ok(Math.abs(job.output.duration - 3.6) < 0.15);
+  const output = join(dir, 'store', p.id, 'jobs', jobId, 'draft.mp4');
+  const meta = await probe(output); assert.ok(meta.hasVideo && meta.hasAudio);
+  function pixel(seconds) {
+    const r = spawnSync('ffmpeg', ['-v', 'error', '-ss', String(seconds), '-i', output, '-vf', 'scale=1:1', '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']);
+    assert.equal(r.status, 0, r.stderr.toString()); return [...r.stdout.slice(0, 3)];
+  }
+  const first = pixel(0.3), last = pixel(3.3);
+  assert.ok(first[0] > first[2] + 30, `First clip was not red: ${first}`);
+  assert.ok(last[2] > last[0] + 20, `Second clip was not blue: ${last}`);
+  const pcm = spawnSync('ffmpeg', ['-v', 'error', '-i', output, '-vn', '-ar', '48000', '-ac', '1', '-f', 'f32le', 'pipe:1']);
+  assert.equal(pcm.status, 0);
+  const samples = new Float32Array(pcm.stdout.buffer, pcm.stdout.byteOffset, pcm.stdout.byteLength / 4);
+  function toneEnergy(start, end, frequency) {
+    let real = 0, imaginary = 0;
+    const first = Math.floor(start * 48000), last = Math.floor(end * 48000);
+    for (let i = first; i < last; i++) { const phase = 2 * Math.PI * frequency * i / 48000; real += samples[i] * Math.cos(phase); imaginary += samples[i] * Math.sin(phase); }
+    return Math.hypot(real, imaginary) / (last - first);
+  }
+  assert.ok(toneEnergy(0.5, 0.8, 880) > toneEnergy(3.2, 3.5, 880) * 5, 'Voiceover should be audible during its scheduled window and end before the video.');
+  const partial = await fetch(base + `/api/projects/${p.id}/jobs/${jobId}/video`, { headers: { Range: 'bytes=0-31' } });
+  assert.equal(partial.status, 206); assert.equal((await partial.arrayBuffer()).byteLength, 32);
+  const original = await readFile(red); const stored = await readFile(join(dir, 'store', p.id, 'media', p.assets[0].storageName)); assert.deepEqual(stored, original);
+  await request(`/api/projects/${p.id}`, 'PATCH', { settings: { ...p.settings, transition: 'cut', voiceAssetId: null, musicAssetId: null, captionsAssetId: null } });
+  const second = await request(`/api/projects/${p.id}/jobs`, 'POST'); const secondId = second.jobs.at(-1).id;
+  for (let attempt = 0; attempt < 200; attempt++) {
+    const current = await request(`/api/projects/${p.id}`); job = current.jobs.find(j => j.id === secondId);
+    if (['completed', 'failed', 'cancelled'].includes(job.status)) break;
+    await new Promise(resolve => setTimeout(resolve, 250));
+  }
+  assert.equal(job.status, 'completed', job.error); assert.ok(Math.abs(job.output.duration - 4) < 0.15);
+  const third = await request(`/api/projects/${p.id}/jobs`, 'POST'); const thirdId = third.jobs.at(-1).id;
+  await request(`/api/projects/${p.id}/jobs/${thirdId}/cancel`, 'POST');
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const current = await request(`/api/projects/${p.id}`); job = current.jobs.find(j => j.id === thirdId);
+    if (job.status === 'cancelled') { assert.equal(current.jobs[0].status, 'completed'); assert.equal(current.jobs[1].status, 'completed'); break; }
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  assert.equal(job.status, 'cancelled');
+});

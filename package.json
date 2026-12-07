@@ -5,6 +5,12 @@
   "type": "commonjs",
   "description": "Herk Edit Kit by Nate Herk, for Codex and Claude Code: long-form edits, reels, storytelling, and motion graphics.",
   "scripts": {
+    "start": "node editor/server.mjs --open",
+    "editor": "node editor/server.mjs",
+    "dev": "node --watch editor/server.mjs",
+    "editor:check": "node editor/server.mjs --check",
+    "test:editor": "node --test tests/editor.test.mjs tests/editor-media.test.mjs",
+    "test:editor-ui": "node scripts/test-editor-ui.mjs",
     "transcribe": "node scripts/transcribe-elevenlabs.mjs",
     "validate-beats": "node scripts/validate-beat-sync.mjs",
     "preflight": "node scripts/preflight.mjs",

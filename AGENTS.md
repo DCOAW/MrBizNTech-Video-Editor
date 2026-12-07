@@ -14,6 +14,13 @@ document loading defaults. Work locally unless the user requests subagents.
 
 ## Start and route
 
+For the local browser editor, read `docs/BROWSER-EDITOR.md`. Run `npm start` or
+`npm run editor`; its HTTP server and FFmpeg assembly renderer live in `editor/`.
+It is independent of HyperFrames compositions and requires no AI service calls.
+Keep `.editor-data/` ignored: it contains private uploads, saved projects and
+versioned renders. Do not treat its basic directions parser as an AI scene editor.
+Run `npm run test:editor` for planning/API and actual synthetic media checks.
+
 For Dennis's new edits, read `docs/MRBIZNTECH-WORKFLOW.md` and the project's
 `EDIT-BRIEF.json` and `DESIGN.md`. Create an intake workspace with
 `npm run new-edit -- <slug> --preset off-camera` (or `podcast`, `podcast-full`,

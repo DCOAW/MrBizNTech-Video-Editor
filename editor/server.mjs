@@ -1,0 +1,263 @@
+#!/usr/bin/env node
+import { createServer } from 'node:http';
+import { createReadStream, createWriteStream } from 'node:fs';
+import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { pipeline } from 'node:stream/promises';
+import { Transform } from 'node:stream';
+import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto';
+import { dirname, extname, join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
+import { buildPlan, defaults, validateSettings } from './lib/plan.mjs';
+import { checkTools, probe, renderProject, run } from './lib/media.mjs';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const uuid = /^[a-f0-9-]{36}$/;
+const types = { '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.mkv': 'video/x-matroska', '.webm': 'video/webm', '.m4v': 'video/mp4',
+  '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.srt': 'text/plain; charset=utf-8' };
+
+function json(res, status, data) { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); }
+async function body(req) {
+  let text = '';
+  for await (const chunk of req) { text += chunk; if (Buffer.byteLength(text) > 1_000_000) throw new Error('Request is too large.'); }
+  try { return JSON.parse(text || '{}'); } catch { throw new Error('Invalid JSON request.'); }
+}
+async function atomic(file, value) {
+  const temp = `${file}.${randomUUID()}.tmp`;
+  await writeFile(temp, JSON.stringify(value, null, 2)); await rename(temp, file);
+}
+
+export function parseRange(header, size) {
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header ?? '');
+  if (!match || (!match[1] && !match[2])) return null;
+  let start, end;
+  if (!match[1]) { const suffix = Number(match[2]); if (suffix <= 0) return null; start = Math.max(0, size - suffix); end = size - 1; }
+  else { start = Number(match[1]); end = match[2] ? Math.min(Number(match[2]), size - 1) : size - 1; }
+  return Number.isSafeInteger(start) && Number.isSafeInteger(end) && start >= 0 && start <= end && start < size ? { start, end } : null;
+}
+
+async function serveFile(req, res, file, contentType, downloadName) {
+  const info = await stat(file);
+  const headers = { 'Content-Type': contentType, 'Accept-Ranges': 'bytes', 'Cache-Control': 'no-store' };
+  if (downloadName) headers['Content-Disposition'] = `attachment; filename*=UTF-8''${encodeURIComponent(downloadName)}`;
+  let range;
+  if (req.headers.range) {
+    range = parseRange(req.headers.range, info.size);
+    if (!range) { res.writeHead(416, { 'Content-Range': `bytes */${info.size}` }); res.end(); return; }
+  }
+  res.writeHead(range ? 206 : 200, { ...headers, 'Content-Length': range ? range.end - range.start + 1 : info.size,
+    ...(range ? { 'Content-Range': `bytes ${range.start}-${range.end}/${info.size}` } : {}) });
+  if (req.method === 'HEAD') { res.end(); return; }
+  await pipeline(createReadStream(file, range ?? {}), res);
+}
+
+export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DATA_DIR || join(root, '.editor-data')) } = {}) {
+  const maxUploadGB = Number(process.env.EDITOR_MAX_UPLOAD_GB || 10);
+  if (!Number.isFinite(maxUploadGB) || maxUploadGB <= 0) throw new Error('EDITOR_MAX_UPLOAD_GB must be a positive number.');
+  await mkdir(dataDir, { recursive: true });
+  const token = randomBytes(32).toString('hex'), locks = new Map(), live = new Map(), queue = [];
+  const tools = await checkTools();
+  let active = null, pumping = null, closing = false;
+  const location = id => { if (!uuid.test(id)) throw new Error('Invalid project id.'); return join(dataDir, id); };
+  const loadProject = async id => JSON.parse(await readFile(join(location(id), 'project.json'), 'utf8'));
+  const mutate = async (id, fn) => {
+    const previous = locks.get(id) ?? Promise.resolve();
+    const next = previous.catch(() => {}).then(async () => {
+      const project = await loadProject(id); await fn(project); project.updatedAt = new Date().toISOString();
+      await atomic(join(location(id), 'project.json'), project); return project;
+    });
+    locks.set(id, next);
+    try { return await next; } finally { if (locks.get(id) === next) locks.delete(id); }
+  };
+  const publicProject = p => ({ ...p, jobs: p.jobs.map(j => {
+    const { snapshot, ...job } = j; return { ...job, ...(live.get(j.id) ?? {}) };
+  }) });
+  // Render snapshots survive as records; interrupted work never masquerades as complete.
+  for (const id of await readdir(dataDir)) {
+    if (!uuid.test(id)) continue;
+    await mutate(id, p => { for (const job of p.jobs) if (['queued', 'running'].includes(job.status)) {
+      job.status = 'failed'; job.stage = 'Interrupted'; job.error = 'The editor stopped during this render. Generate a new draft to retry.';
+    } }).catch(() => {});
+  }
+  async function pump() {
+    if (pumping) return;
+    pumping = (async () => {
+      while (queue.length && !closing) {
+        const { projectId, jobId, snapshot, plan } = queue.shift();
+        const controller = new AbortController(); active = { projectId, jobId, controller };
+        try {
+          await mutate(projectId, p => Object.assign(p.jobs.find(j => j.id === jobId), { status: 'running', stage: 'Starting render', progress: 0.02 }));
+          const output = await renderProject({ project: snapshot, plan, projectDir: location(projectId), jobId, signal: controller.signal,
+            onUpdate: patch => live.set(jobId, { ...patch, status: 'running' }) });
+          await mutate(projectId, p => Object.assign(p.jobs.find(j => j.id === jobId), { status: 'completed', stage: 'Ready to review', progress: 1, output, finishedAt: new Date().toISOString() }));
+        } catch (error) {
+          await mutate(projectId, p => Object.assign(p.jobs.find(j => j.id === jobId), {
+            status: controller.signal.aborted ? 'cancelled' : 'failed', stage: controller.signal.aborted ? 'Cancelled' : 'Render failed', error: error.message, finishedAt: new Date().toISOString(),
+          })).catch(() => {});
+        } finally { live.delete(jobId); active = null; }
+      }
+    })();
+    try { await pumping; } finally { pumping = null; if (queue.length && !closing) void pump(); }
+  }
+  const server = createServer(async (req, res) => {
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+    try {
+      const host = req.headers.host || '';
+      const local = /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(host);
+      const codespace = process.env.CODESPACE_NAME ? `${process.env.CODESPACE_NAME}-${server.address()?.port}.${process.env.GITHUB_CODESPACES_PORT_FORWARDING_DOMAIN || 'app.github.dev'}` : null;
+      if (!local && host !== codespace) { json(res, 403, { error: 'Use the local editor URL or your private Codespaces port.' }); return; }
+      const url = new URL(req.url, `http://${host}`), pathname = url.pathname;
+      if (!['GET', 'HEAD'].includes(req.method)) {
+        const provided = req.headers['x-editor-token'];
+        if (typeof provided !== 'string' || provided.length !== token.length || !timingSafeEqual(Buffer.from(provided), Buffer.from(token))) { json(res, 403, { error: 'Refresh the editor page before saving.' }); return; }
+        if (req.headers.origin) {
+          const origin = new URL(req.headers.origin);
+          if (!([`http://${host}`, `https://${host}`].includes(origin.origin) || (codespace && origin.origin === `https://${codespace}`))) { json(res, 403, { error: 'Cross-origin requests are not allowed.' }); return; }
+        }
+      }
+      if (req.method === 'GET' && pathname === '/api/status') { json(res, 200, { token, tools, maxUploadBytes: maxUploadGB * 1024 ** 3 }); return; }
+      if (pathname === '/api/projects' && req.method === 'GET') {
+        const projects = [];
+        for (const id of await readdir(dataDir)) if (uuid.test(id)) {
+          try { const p = publicProject(await loadProject(id)); projects.push({ id: p.id, name: p.name, updatedAt: p.updatedAt, clips: p.clips.length, latestJob: p.jobs.at(-1) ?? null }); } catch {}
+        }
+        projects.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)); json(res, 200, { projects }); return;
+      }
+      if (pathname === '/api/projects' && req.method === 'POST') {
+        const input = await body(req), name = String(input.name ?? '').trim();
+        if (!name || name.length > 100) throw new Error('Use a project name between 1 and 100 characters.');
+        const id = randomUUID(), now = new Date().toISOString();
+        const project = { id, name, createdAt: now, updatedAt: now, assets: [], clips: [], settings: { ...defaults }, jobs: [] };
+        await mkdir(join(location(id), 'media'), { recursive: true }); await mkdir(join(location(id), 'thumbs'));
+        await atomic(join(location(id), 'project.json'), project); json(res, 201, publicProject(project)); return;
+      }
+      const route = /^\/api\/projects\/([a-f0-9-]{36})(?:\/(.*))?$/.exec(pathname);
+      if (route) {
+        const [, id, action = ''] = route;
+        if (!action && req.method === 'GET') { json(res, 200, publicProject(await loadProject(id))); return; }
+        if (!action && req.method === 'PATCH') {
+          const input = await body(req);
+          const project = await mutate(id, p => {
+            if (input.settings) p.settings = validateSettings(input.settings);
+            if (input.name !== undefined) { if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100) throw new Error('Invalid project name.'); p.name = input.name.trim(); }
+            if (input.clips !== undefined) {
+              if (!Array.isArray(input.clips) || input.clips.length > 40) throw new Error('Select at most 40 video clips.');
+              p.clips = input.clips.map(c => {
+                const asset = p.assets.find(a => a.id === c.assetId && a.role === 'video');
+                if (!asset || !Number.isFinite(c.inSeconds) || !Number.isFinite(c.outSeconds) || c.inSeconds < 0 || c.outSeconds > asset.duration + 0.05 || c.outSeconds - c.inSeconds < 0.25) throw new Error('Each clip needs a valid file and in/out times at least 0.25 seconds apart.');
+                return { assetId: c.assetId, inSeconds: c.inSeconds, outSeconds: c.outSeconds };
+              });
+            }
+          }); json(res, 200, publicProject(project)); return;
+        }
+        if (action === 'assets' && req.method === 'POST') {
+          const role = url.searchParams.get('role'), name = url.searchParams.get('name') || '';
+          const ext = extname(name).toLowerCase();
+          if (!['video', 'music', 'voiceover', 'captions'].includes(role) || !types[ext] || name.length > 240) throw new Error('Choose a supported video, audio or SRT file.');
+          if (role === 'captions' ? ext !== '.srt' : (role === 'video' ? !['.mp4', '.mov', '.mkv', '.webm', '.m4v'].includes(ext) : !['.wav', '.mp3', '.m4a', '.aac', '.flac', '.ogg', '.mp4', '.mov', '.webm'].includes(ext))) throw new Error('That file type does not match this upload slot.');
+          await loadProject(id);
+          const max = role === 'captions' ? 2_000_000 : maxUploadGB * 1024 ** 3;
+          if (Number(req.headers['content-length']) > max) throw new Error('That file exceeds the upload limit.');
+          const assetId = randomUUID(), storageName = assetId + ext, file = join(location(id), 'media', storageName), temp = file + '.upload';
+          let bytes = 0;
+          try {
+            const limiter = new Transform({ transform(chunk, encoding, callback) { bytes += chunk.length; callback(bytes > max ? new Error('File exceeds the upload limit.') : null, chunk); } });
+            await pipeline(req, limiter, createWriteStream(temp, { flags: 'wx' }));
+            if (!bytes) throw new Error('The uploaded file is empty.');
+            let meta = {};
+            if (role === 'captions') {
+              const text = await readFile(temp, 'utf8');
+              if (!/\d{2}:\d{2}:\d{2}[,.]\d{3}\s+-->\s+\d{2}:\d{2}:\d{2}[,.]\d{3}/.test(text)) throw new Error('Use an SRT file with valid subtitle timestamps.');
+            } else {
+              meta = await probe(temp);
+              if (role === 'video' && !meta.hasVideo) throw new Error('This file has no video stream.');
+              if (role !== 'video' && !meta.hasAudio) throw new Error('This file has no audio stream.');
+            }
+            await rename(temp, file);
+            if (role === 'video') await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-protocol_whitelist', 'file,pipe', '-ss', String(Math.min(meta.duration / 3, 1)), '-i', file, '-frames:v', '1', '-vf', 'scale=320:-2', '-threads', '1', join(location(id), 'thumbs', assetId + '.jpg')], { timeout: 30000 }).catch(() => {});
+            const project = await mutate(id, p => {
+              if (p.assets.length >= 200) throw new Error('This project already has 200 source files. Start another project.');
+              if (role === 'video' && p.clips.length >= 40) throw new Error('This draft already has 40 clips. Start another project or remove a clip from the sequence.');
+              p.assets.push({ id: assetId, name, role, storageName, bytes, createdAt: new Date().toISOString(), ...meta });
+              if (role === 'video') p.clips.push({ assetId, inSeconds: 0, outSeconds: meta.duration });
+              else p.settings[`${role === 'voiceover' ? 'voice' : role}AssetId`] = assetId;
+            }); json(res, 201, publicProject(project)); return;
+          } catch (error) { await rm(temp, { force: true }); await rm(file, { force: true }); await rm(join(location(id), 'thumbs', assetId + '.jpg'), { force: true }); throw error; }
+        }
+        const media = /^assets\/([a-f0-9-]{36})(?:\/(thumbnail))?$/.exec(action);
+        if (media && ['GET', 'HEAD'].includes(req.method)) {
+          const project = await loadProject(id), asset = project.assets.find(a => a.id === media[1]);
+          if (!asset) { json(res, 404, { error: 'Source file not found.' }); return; }
+          await serveFile(req, res, media[2] ? join(location(id), 'thumbs', asset.id + '.jpg') : join(location(id), 'media', asset.storageName), media[2] ? 'image/jpeg' : types[extname(asset.storageName)], url.searchParams.has('download') ? asset.name : undefined); return;
+        }
+        if (action === 'plan' && req.method === 'POST') { json(res, 200, buildPlan(await loadProject(id))); return; }
+        if (action === 'jobs' && req.method === 'POST') {
+          if (!tools.ffmpeg.ok || !tools.ffprobe.ok) throw new Error('Install FFmpeg and ffprobe, then restart the editor before rendering.');
+          let item;
+          const project = await mutate(id, p => {
+            if (p.jobs.some(j => ['queued', 'running'].includes(j.status))) throw new Error('This project already has a queued or running draft. Wait or cancel it first.');
+            if (queue.length >= 8) throw new Error('The render queue is full. Wait for a draft to finish.');
+            const plan = buildPlan(p), jobId = randomUUID(), snapshot = structuredClone({ assets: p.assets, clips: p.clips, settings: p.settings });
+            p.jobs.push({ id: jobId, status: 'queued', stage: 'Queued', progress: 0, createdAt: new Date().toISOString(), plan, snapshot });
+            item = { projectId: id, jobId, plan, snapshot };
+          }); queue.push(item); void pump(); json(res, 202, publicProject(project)); return;
+        }
+        const jobRoute = /^jobs\/([a-f0-9-]{36})\/(video|plan|captions|cancel)$/.exec(action);
+        if (jobRoute) {
+          const project = await loadProject(id), job = project.jobs.find(j => j.id === jobRoute[1]);
+          if (!job) { json(res, 404, { error: 'Draft not found.' }); return; }
+          if (jobRoute[2] === 'cancel' && req.method === 'POST') {
+            const index = queue.findIndex(x => x.jobId === job.id);
+            if (index >= 0) { queue.splice(index, 1); await mutate(id, p => Object.assign(p.jobs.find(j => j.id === job.id), { status: 'cancelled', stage: 'Cancelled' })); }
+            else if (active?.jobId === job.id) active.controller.abort();
+            json(res, 200, { ok: true }); return;
+          }
+          if (['GET', 'HEAD'].includes(req.method) && job.status === 'completed') {
+            if (jobRoute[2] === 'video') await serveFile(req, res, join(location(id), 'jobs', job.id, 'draft.mp4'), 'video/mp4', url.searchParams.has('download') ? `${project.name}-${job.id.slice(0, 8)}.mp4` : undefined);
+            else if (jobRoute[2] === 'plan') json(res, 200, job.plan);
+            else if (job.plan.captionsAssetId) await serveFile(req, res, join(location(id), 'jobs', job.id, 'captions.srt'), 'text/plain', 'captions.srt');
+            else json(res, 404, { error: 'No captions were supplied for this draft.' });
+            return;
+          }
+        }
+      }
+      const staticFiles = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'] };
+      if (['GET', 'HEAD'].includes(req.method) && staticFiles[pathname]) {
+        const [name, type] = staticFiles[pathname]; await serveFile(req, res, join(root, 'editor', 'public', name), type); return;
+      }
+      json(res, 404, { error: 'Not found.' });
+    } catch (error) {
+      if (res.headersSent || res.destroyed) { res.destroy(); return; }
+      json(res, error.code === 'ENOENT' ? 404 : 400, { error: error.code === 'ENOENT' ? 'Project or file not found.' : error.message });
+    }
+  });
+  server.requestTimeout = 0; server.timeout = 0;
+  return { server, tools, async close() {
+    closing = true; active?.controller.abort();
+    for (const item of queue.splice(0)) await mutate(item.projectId, p => Object.assign(p.jobs.find(j => j.id === item.jobId), { status: 'failed', stage: 'Interrupted', error: 'The editor stopped. Generate a new draft to retry.' }));
+    await pumping; server.closeAllConnections(); await new Promise(resolveClose => server.close(resolveClose));
+  } };
+}
+
+if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('Install Node.js 22 or newer.');
+  if (process.argv.includes('--check')) { const tools = await checkTools(); console.log(JSON.stringify(tools, null, 2)); process.exitCode = Object.values(tools).every(t => t.ok) ? 0 : 1; }
+  else {
+    const app = await createEditorApp(), port = Number(process.env.PORT || 4173);
+    app.server.on('error', error => { console.error(error.code === 'EADDRINUSE' ? `Port ${port} is in use. Try PORT=4174 npm start.` : error.message); process.exitCode = 1; });
+    app.server.listen(port, '127.0.0.1', () => {
+      const url = `http://localhost:${port}`;
+      console.log(`\nMrBizNTech Video Editor\n${url}\nMedia stays in .editor-data. Keep this terminal open; Ctrl+C stops the editor.\n`);
+      if (!Object.values(app.tools).every(t => t.ok)) console.log('FFmpeg tools are missing. On macOS: brew install ffmpeg. Restart after installing.');
+      if (process.argv.includes('--open') && !process.env.CODESPACES) {
+        const command = process.platform === 'darwin' ? 'open' : process.platform === 'win32' ? null : 'xdg-open';
+        if (command) spawn(command, [url], { stdio: 'ignore' }).on('error', () => {});
+      }
+    });
+    let stopping = false;
+    const stop = async () => { if (stopping) return; stopping = true; console.log('Stopping editor…'); await app.close(); };
+    process.on('SIGINT', stop); process.on('SIGTERM', stop);
+  }
+}
