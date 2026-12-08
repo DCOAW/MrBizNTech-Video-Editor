@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { get } from 'node:http';
-import { buildPlan, defaults, interpretDirections } from '../editor/lib/plan.mjs';
+import { buildPlan, defaults, interpretDirections, sortSceneClips } from '../editor/lib/plan.mjs';
 import { createEditorApp, parseRange } from '../editor/server.mjs';
 
 function fixture(lengths = [4, 6]) {
@@ -105,4 +105,11 @@ test('restart marks incomplete jobs interrupted while retaining completed histor
   p.jobs = [{ id: randomUUID(), status: 'running' }, { id: randomUUID(), status: 'completed' }]; await writeFile(file, JSON.stringify(p));
   const b = await appFixture(t, a.dataDir); const { data: restored } = await b.request(`/api/projects/${p.id}`);
   assert.equal(restored.jobs[0].status, 'failed'); assert.match(restored.jobs[0].error, /stopped/); assert.equal(restored.jobs[1].status, 'completed');
+});
+
+test('scene naming sorts numerically, keeps duplicate scenes stable and puts unnumbered clips last', () => {
+  const assets = ['intro.mov', 'SC10-end.mov', 'sc02-demo.mov', 'SC#2-alt.mov', 'SC1.mov']
+    .map((name, id) => ({ name, id }));
+  const clips = assets.map(asset => ({ assetId: asset.id }));
+  assert.deepEqual(sortSceneClips(clips, assets).map(c => c.assetId), [4, 2, 3, 1, 0]);
 });

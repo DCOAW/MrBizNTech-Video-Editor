@@ -44,10 +44,10 @@ try {
   await page.locator('.step[data-step="1"]').click();
   await page.locator('#voiceover-files').setInputFiles(join(scratch, 'voice.wav'));
   await page.locator('#upload-progress').waitFor({ state: 'hidden' });
-  await page.waitForFunction(() => !!document.querySelector('select[data-setting="voiceAssetId"]').value);
+  await page.waitForFunction(() => document.querySelectorAll(".sound-card audio").length === 1);
   await page.locator('#music-files').setInputFiles(join(scratch, 'music.wav'));
   await page.locator('#upload-progress').waitFor({ state: 'hidden' });
-  await page.waitForFunction(() => !!document.querySelector('select[data-setting="musicAssetId"]').value);
+  await page.waitForFunction(() => document.querySelectorAll(".sound-card audio").length === 2);
   await page.screenshot({ path: join(evidence, '03-sound-desktop.png'), fullPage: true });
   await page.locator('.step[data-step="2"]').click();
   await page.locator('select[data-setting="mode"]').selectOption('voiceover');

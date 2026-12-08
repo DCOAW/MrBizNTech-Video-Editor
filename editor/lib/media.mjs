@@ -84,17 +84,27 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
   }
   onUpdate({ progress: 0.78, stage: 'Mixing voiceover and music' });
   const d = sec(plan.duration), settings = plan.settings, args = [...ff, '-i', assembled], filters = [];
+  async function audioSequence(ids, name) {
+    if (ids.length === 1) return source(ids[0]);
+    const inputs = ids.flatMap(id => ['-protocol_whitelist', 'file,pipe', '-i', source(id)]);
+    const filters = ids.map((_, i) =>
+      `[${i}:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS[a${i}]`);
+    filters.push(ids.map((_, i) => `[a${i}]`).join('') + `concat=n=${ids.length}:v=0:a=1[out]`);
+    const file = join(dir, name + '.wav');
+    await run('ffmpeg', [...ff, ...inputs, '-filter_complex', filters.join(';'), '-map', '[out]', '-c:a', 'pcm_s16le', file], { signal, timeout: 3600_000 });
+    return file;
+  }
   let input = 1;
   filters.push(`[0:a]volume=${settings.originalVolume},apad,atrim=duration=${d}[original]`);
   let dialogue = 'original';
   if (plan.voiceAssetId) {
-    args.push('-i', source(plan.voiceAssetId));
+    args.push('-i', await audioSequence(plan.voiceAssetIds ?? [plan.voiceAssetId], 'voiceover'));
     filters.push(`[${input++}:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,volume=${settings.voiceVolume},adelay=${Math.round(settings.voiceStart * 1000)}:all=1,apad,atrim=duration=${d}[voice]`);
     filters.push('[original][voice]amix=inputs=2:duration=longest:normalize=0[dialogue]'); dialogue = 'dialogue';
   }
   let mix = dialogue;
   if (plan.musicAssetId) {
-    args.push('-stream_loop', '-1', '-i', source(plan.musicAssetId));
+    args.push('-stream_loop', '-1', '-i', await audioSequence(plan.musicAssetIds ?? [plan.musicAssetId], 'music'));
     const fade = Math.min(settings.musicFade, plan.duration / 2);
     filters.push(`[${input++}:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,volume=${settings.musicVolume},atrim=duration=${d},afade=t=in:d=${sec(fade)},afade=t=out:st=${sec(plan.duration - fade)}:d=${sec(fade)}[music]`);
     if (settings.duckMusic && ((plan.voiceAssetId && settings.voiceVolume > 0) || settings.originalVolume > 0)) {

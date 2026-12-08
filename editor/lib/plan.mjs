@@ -2,7 +2,7 @@ export const defaults = Object.freeze({
   aspect: 'vertical', quality: 'draft', framing: 'contain', mode: 'join', targetSeconds: 60,
   transition: 'cut', transitionSeconds: 0.4, originalVolume: 1, voiceVolume: 1,
   musicVolume: 0.15, voiceStart: 0, duckMusic: true, musicFade: 1.5,
-  voiceAssetId: null, musicAssetId: null, captionsAssetId: null, instructions: '',
+  voiceAssetId: null, musicAssetId: null, voiceSequence: null, musicSequence: null, captionsAssetId: null, instructions: '',
 });
 
 function number(value, name, min, max) {
@@ -28,6 +28,12 @@ export function validateSettings(input = {}) {
   if (typeof s.instructions !== 'string' || s.instructions.length > 4000) throw new Error('Keep edit directions under 4,000 characters.');
   for (const key of ['voiceAssetId', 'musicAssetId', 'captionsAssetId']) {
     if (s[key] !== null && (typeof s[key] !== 'string' || !/^[a-f0-9-]{36}$/.test(s[key]))) throw new Error(`Invalid ${key}.`);
+  }
+  for (const key of ['voiceSequence', 'musicSequence']) {
+    const ids = s[key];
+    if (ids !== null && (!Array.isArray(ids) || ids.length > 40 || ids.some(id => typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)))) {
+      throw new Error('Each audio sequence supports up to 40 valid files.');
+    }
   }
   return s;
 }
@@ -57,7 +63,10 @@ export function buildPlan(project) {
     if (!asset || asset.role !== role) throw new Error(`Choose a valid ${role} file.`);
     return asset;
   };
-  const voice = track(s.voiceAssetId, 'voiceover'), music = track(s.musicAssetId, 'music');
+  const voiceTracks = audioIds(s, 'voice').map(id => track(id, 'voiceover'));
+  const musicTracks = audioIds(s, 'music').map(id => track(id, 'music'));
+  const voice = voiceTracks.length ? { id: voiceTracks[0].id, duration: voiceTracks.reduce((sum, track) => sum + track.duration, 0) } : null;
+  const music = musicTracks[0];
   track(s.captionsAssetId, 'captions');
   if (!project.clips.length || project.clips.length > 40) throw new Error('Choose between 1 and 40 video clips.');
   const segments = project.clips.map((clip, index) => {
@@ -119,5 +128,17 @@ export function buildPlan(project) {
   for (const segment of segments) { segment.timelineStart = cursor; cursor += segment.duration - transition; }
   return { settings: s, segments, duration, transitionSeconds: transition, width, height, fps: 30,
     appliedInstructions: applied, notes, voiceAssetId: voice?.id ?? null, musicAssetId: music?.id ?? null,
-    captionsAssetId: s.captionsAssetId };
+    voiceAssetIds: voiceTracks.map(a => a.id), musicAssetIds: musicTracks.map(a => a.id), captionsAssetId: s.captionsAssetId };
+}
+
+export function audioIds(settings, kind) {
+  return settings[kind + 'Sequence'] ?? [settings[kind + 'AssetId']].filter(Boolean);
+}
+
+export function sortSceneClips(clips, assets) {
+  const numbers = new Map(assets.map(asset => {
+    const match = /^SC#?(\d+)(?![a-z\d])/i.exec(asset.name);
+    return [asset.id, match ? Number(match[1]) : Infinity];
+  }));
+  return [...clips].sort((a, b) => (numbers.get(a.assetId) ?? Infinity) - (numbers.get(b.assetId) ?? Infinity));
 }

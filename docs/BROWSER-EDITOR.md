@@ -149,3 +149,17 @@ restart recovery and byte-range video streaming. Media integration tests render
 real synthetic footage/music/narration when FFmpeg is installed; otherwise they
 are explicitly skipped. A passing test is not approval of a user's creative
 edit: inspect and listen to the actual draft before publishing.
+
+## Scene numbering and sequential audio
+
+Name clips `SC01-intro.mov`, `SC02-demo.mov`, and `SC10-outro.mov`.
+Each video upload sorts the sequence numerically by its leading scene number.
+The prefix is case-insensitive, and `SC#02` is also accepted. Ties and unnumbered
+clips keep their relative order, with unnumbered clips after numbered ones.
+Use the move buttons after uploading to override the order.
+
+In Sound, upload multiple files into either Voiceover or Background music.
+Each list plays in sequence. Use the arrows to reorder files and × to remove
+one from the list. Removed files can be added back from the project.
+Fit voiceover uses the sum of narration durations plus its start offset.
+The music sequence loops as a whole if the video runs longer than the music.

@@ -56,7 +56,7 @@ function renderFootage() {
   const p = state.project, total = p.clips.reduce((sum, c) => sum + c.outSeconds - c.inSeconds, 0), used = new Set(p.clips.map(c => c.assetId));
   const unused = p.assets.filter(a => a.role === 'video' && !used.has(a.id));
   $('#screen').innerHTML = `<div class="section-heading"><div><h2>Start with the raw moments.</h2><p class="description">Add your clips, then arrange the story in your own order.</p></div><span class="tag">STEP 01 / FOOTAGE</span></div>
-    <div class="drop-zone" id="video-drop"><div class="upload-symbol" aria-hidden="true">↥</div><div><h3>Drop your footage here</h3><p>MP4, MOV, WebM, MKV · up to ${size(state.maxUploadBytes)} per file<br>Batch uploads · maximum 40 clips in a sequence</p></div><button class="secondary" data-action="browse" data-role="video">Browse files ＋</button><input class="file-input" type="file" id="video-files" data-role="video" multiple accept=".mp4,.mov,.mkv,.webm,.m4v" aria-label="Upload video clips"></div>
+    <div class="drop-zone" id="video-drop"><div class="upload-symbol" aria-hidden="true">↥</div><div><h3>Drop your footage here</h3><p>MP4, MOV, WebM, MKV · up to ${size(state.maxUploadBytes)} per file<br>Batch uploads · maximum 40 clips<br>Name clips SC01-intro, SC02-demo, SC10-outro to sort by scene on upload</p></div><button class="secondary" data-action="browse" data-role="video">Browse files ＋</button><input class="file-input" type="file" id="video-files" data-role="video" multiple accept=".mp4,.mov,.mkv,.webm,.m4v" aria-label="Upload video clips"></div>
     <div class="sequence-top"><h3>YOUR SEQUENCE <span> / ${p.clips.length} clips</span></h3><span>${duration(total)} selected before transitions</span></div>
     <div class="clip-list" id="clip-list">${p.clips.length ? p.clips.map((clip, i) => {
       const a = p.assets.find(a => a.id === clip.assetId);
@@ -75,8 +75,21 @@ function range(key, label) {
 function renderSound() {
   const s = state.project.settings;
   const card = (role, key, num, title, description) => {
-    const a = state.project.assets.find(a => a.id === s[key]);
-    return `<div class="panel sound-card"><div class="card-number">${num} / ${title.toUpperCase()}</div><h3>${role === 'voiceover' ? 'Let your voice lead.' : 'Set the feeling.'}</h3><p>${description}</p>${trackOptions(role, key)}${a ? `<audio src="${assetURL(a.id)}" controls preload="none" aria-label="Preview ${title}"></audio><div class="track-file">${duration(a.duration)} · ${size(a.bytes)}</div>` : '<div class="track-file muted">No track selected</div>'}<button class="secondary" data-action="browse" data-role="${role}">${a ? 'Upload another track' : `Upload ${title.toLowerCase()}`} ＋</button><input class="file-input" type="file" id="${role}-files" data-role="${role}" accept="audio/*,.mp4,.mov,.webm" aria-label="Upload ${title}"></div>`;
+    const kind = role === 'voiceover' ? 'voice' : 'music';
+    const ids = s[kind + 'Sequence'] ?? [s[key]].filter(Boolean);
+    const rows = ids.map((id, index) => {
+      const a = state.project.assets.find(asset => asset.id === id);
+      if (!a) return '';
+      const controls = [['up', '↑'], ['down', '↓'], ['remove', '×']].map(([action, label]) =>
+        `<button class="icon-button" data-action="audio-${action}" data-kind="${kind}" data-index="${index}" aria-label="${action} ${title} ${index + 1}">${label}</button>`).join('');
+      return `<li><div class="track-file">${escape(a.name)} · ${duration(a.duration)}</div><audio src="${assetURL(id)}" controls preload="none"></audio>${controls}</li>`;
+    }).join('');
+    const available = state.project.assets.filter(a => a.role === role && !ids.includes(a.id));
+    return `<div class="panel sound-card"><h3>${title}</h3><p>${description} Files play in the order shown.</p>
+      ${rows ? `<ol>${rows}</ol>` : '<p>No files in sequence.</p>'}
+      ${available.map(a => `<button class="secondary" data-action="audio-add" data-kind="${kind}" data-id="${a.id}">Add ${escape(a.name)}</button>`).join('')}
+      <button class="secondary" data-action="browse" data-role="${role}">Upload ${title.toLowerCase()} files ＋</button>
+      <input class="file-input" type="file" id="${role}-files" data-role="${role}" multiple accept="audio/*,.mp4,.mov,.webm" aria-label="Upload ${title}"></div>`;
   };
   $('#screen').innerHTML = `<div class="section-heading"><div><h2>Give the story its sound.</h2><p class="description">Layer narration and music, or let the original moments speak.</p></div><span class="tag">STEP 02 / SOUND</span></div><div class="sound-grid">${card('voiceover', 'voiceAssetId', '01', 'Voiceover', 'Add your recorded narration. You can fit the visual sequence to its length in the next step.')}${card('music', 'musicAssetId', '02', 'Background music', 'Choose a track you can use. Short tracks loop to cover the edit, with a soft fade at each end.')}</div>
     <div class="panel sound-settings"><div>${range('originalVolume', 'Original clip sound')}<p class="field-hint">Use 0% to mute camera audio.</p></div><div>${range('voiceVolume', 'Voiceover level')}<label class="field">Voiceover starts at / seconds<input type="number" min="0" max="3600" step="0.1" value="${s.voiceStart}" data-setting="voiceStart"></label></div><div>${range('musicVolume', 'Music level')}<label class="check-label"><input type="checkbox" data-setting="duckMusic" ${s.duckMusic ? 'checked' : ''}>Lower music under voice and original sound</label></div></div>
@@ -169,6 +182,24 @@ $('#main').addEventListener('click', async e => {
     const action = button.dataset.action;
     if (action === 'new') { $('#new-project').click(); return; }
     if (action === 'browse') { $(`#${button.dataset.role}-files`).click(); return; }
+    if (action?.startsWith('audio-')) {
+      const kind = button.dataset.kind;
+      const settings = state.project.settings;
+      const ids = [...(settings[kind + 'Sequence'] ?? [settings[kind + 'AssetId']].filter(Boolean))];
+      const index = Number(button.dataset.index);
+      if (action === 'audio-add') {
+        if (ids.length >= 40) throw new Error('This audio sequence already has 40 files.');
+        ids.push(button.dataset.id);
+      } else if (action === 'audio-remove') ids.splice(index, 1);
+      else {
+        const other = index + (action === 'audio-up' ? -1 : 1);
+        if (other < 0 || other >= ids.length) return;
+        [ids[index], ids[other]] = [ids[other], ids[index]];
+      }
+      settings[kind + 'Sequence'] = ids;
+      settings[kind + 'AssetId'] = ids[0] ?? null;
+      changed(); renderSound(); return;
+    }
     if (action === 'plan') { await previewPlan(); return; }
     if (action === 'render') { await generate(); return; }
     if (action === 'version') { state.jobId = button.dataset.id; renderReview(true); return; }
