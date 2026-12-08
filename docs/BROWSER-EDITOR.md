@@ -163,3 +163,15 @@ Each list plays in sequence. Use the arrows to reorder files and × to remove
 one from the list. Removed files can be added back from the project.
 Fit voiceover uses the sum of narration durations plus its start offset.
 The music sequence loops as a whole if the video runs longer than the music.
+
+## Timed text overlays
+
+Under **Edit → Text overlays**, add your text and enter start and end times in
+seconds on the finished timeline. Segments can touch but cannot overlap.
+Short text uses a bold sans-serif headline with a lime accent. Longer text uses
+a white serif style. The edit plan shows the chosen style before rendering.
+Overlays are burned into the MP4 and can coexist with supplied captions.
+
+Check for text rendering support with `ffmpeg -filters | grep drawtext`.
+If your Mac build lacks it, run `brew install ffmpeg-full` and start the editor with
+`PATH="$(brew --prefix ffmpeg-full)/bin:$PATH" npm start`.

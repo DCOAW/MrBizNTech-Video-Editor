@@ -19,7 +19,7 @@ async function saveNow() {
   clearTimeout(saveTimer);
   if (!state.project || !state.dirty) { await saveChain; return; }
   const id = state.project.id, revision = state.revision;
-  const payload = JSON.stringify({ clips: state.project.clips, settings: state.project.settings });
+  const payload = JSON.stringify({ clips: state.project.clips, settings: { ...state.project.settings, overlays: (state.project.settings.overlays ?? []).filter(item => item.text.trim()) } });
   $('#save-status').textContent = 'Saving…';
   saveChain = saveChain.catch(() => {}).then(() => api(`/api/projects/${id}`, { method: 'PATCH', body: payload }));
   await saveChain;
@@ -107,13 +107,20 @@ function renderEdit() {
     <label class="field">Transition overlap / seconds<input type="number" min="0.1" max="2" step="0.1" value="${s.transitionSeconds}" data-setting="transitionSeconds"><span class="field-hint">Shortened automatically for short clips. Crossfades overlap clip sound too.</span></label>
     ${selectField('quality', 'Render quality', [['draft', 'Draft · 540p / 30fps'], ['final', 'Full HD · 1080p / 30fps']])}
     <label class="field">Music fade / seconds<input type="number" min="0" max="10" step="0.1" value="${s.musicFade}" data-setting="musicFade"></label></div></div>
-    <div class="panel directions-panel"><div class="eyebrow">A LITTLE DIRECTION</div><label class="field">Transition and sound notes<textarea data-setting="instructions" maxlength="4000" placeholder="Soft crossfades. Mute original audio. Lower music.">${escape(s.instructions)}</textarea></label><div class="note-chips">${['Clean cuts', 'Soft crossfades', 'Wipe left', 'Mute original audio', 'Lower music'].map(note => `<button class="note-chip" data-action="note" data-note="${note}">${note} ＋</button>`).join('')}</div><p class="field-hint">The supported phrases above apply to every join or the overall mix. Other creative directions are saved as notes. Scene matching, beat detection and free-form AI editing are not part of this version.</p></div></div><aside class="panel plan-panel" id="plan-panel"></aside></div><div class="step-footer"><p>Review the plan, then generate a draft. You can revise and render another version.</p><div class="buttons"><button class="secondary" data-step="1">← Sound</button><button class="primary" data-action="render">Generate draft ↗</button></div></div>`;
+    <div class="panel directions-panel"><div class="eyebrow">A LITTLE DIRECTION</div><label class="field">Transition and sound notes<textarea data-setting="instructions" maxlength="4000" placeholder="Soft crossfades. Mute original audio. Lower music.">${escape(s.instructions)}</textarea></label><div class="note-chips">${['Clean cuts', 'Soft crossfades', 'Wipe left', 'Mute original audio', 'Lower music'].map(note => `<button class="note-chip" data-action="note" data-note="${note}">${note} ＋</button>`).join('')}</div><p class="field-hint">The supported phrases above apply to every join or the overall mix. Other creative directions are saved as notes. Scene matching, beat detection and free-form AI editing are not part of this version.</p></div>
+    <div class="panel directions-panel"><h3>Text overlays</h3><p class="field-hint">Use seconds on the finished video. The editor styles short headlines and longer notes automatically.</p>
+    ${(s.overlays ?? []).map((item, i) => `<div class="directions-panel">
+      <label class="field">Overlay ${i + 1} text<input maxlength="140" data-overlay="text" data-index="${i}" value="${escape(item.text)}"></label>
+      <div class="form-grid"><label class="field">Start (seconds)<input type="number" min="0" step="0.01" data-overlay="start" data-index="${i}" value="${item.start}"></label>
+      <label class="field">End (seconds)<input type="number" min="0" step="0.01" data-overlay="end" data-index="${i}" value="${item.end}"></label></div>
+      <button class="secondary" data-action="remove-overlay" data-index="${i}">Remove overlay ${i + 1}</button></div>`).join('')}
+    <button class="secondary" data-action="add-overlay">Add text overlay ＋</button></div></div><aside class="panel plan-panel" id="plan-panel"></aside></div><div class="step-footer"><p>Review the plan, then generate a draft. You can revise and render another version.</p><div class="buttons"><button class="secondary" data-step="1">← Sound</button><button class="primary" data-action="render">Generate draft ↗</button></div></div>`;
   renderPlan();
 }
 function renderPlan() {
   const el = $('#plan-panel'); if (!el) return;
   const p = state.plan;
-  el.innerHTML = `<div class="eyebrow">BEFORE THE FIRST CUT</div><h3>Your edit at a glance.</h3>${p ? `<div class="plan-metrics"><div class="plan-metric"><strong>${duration(p.duration)}</strong><small>PLANNED LENGTH</small></div><div class="plan-metric"><strong>${p.segments.length}</strong><small>CLIPS IN ORDER</small></div></div><div class="plan-list"><div><span>Canvas</span><span>${p.width} × ${p.height}</span></div><div><span>Transitions</span><span>${escape(p.settings.transition)}${p.transitionSeconds ? ` / ${p.transitionSeconds.toFixed(2)}s` : ''}</span></div><div><span>Voiceover</span><span>${p.voiceAssetId ? 'Included' : 'None'}</span></div><div><span>Music</span><span>${p.musicAssetId ? 'Included' : 'None'}</span></div><div><span>Captions</span><span>${p.captionsAssetId ? 'Supplied SRT' : 'None'}</span></div></div>${p.appliedInstructions.map(n => `<p class="plan-note">${escape(n)}</p>`).join('')}${p.notes.map(n => `<p class="plan-note">${escape(n)}</p>`).join('')}` : '<div class="plan-empty">Check the timing, track choices and transition settings before generating a draft.</div>'}<button class="secondary" data-action="plan">${p ? 'Refresh' : 'Preview'} edit plan ↗</button>`;
+  el.innerHTML = `<div class="eyebrow">BEFORE THE FIRST CUT</div><h3>Your edit at a glance.</h3>${p ? `<div class="plan-metrics"><div class="plan-metric"><strong>${duration(p.duration)}</strong><small>PLANNED LENGTH</small></div><div class="plan-metric"><strong>${p.segments.length}</strong><small>CLIPS IN ORDER</small></div></div><div class="plan-list"><div><span>Canvas</span><span>${p.width} × ${p.height}</span></div><div><span>Transitions</span><span>${escape(p.settings.transition)}${p.transitionSeconds ? ` / ${p.transitionSeconds.toFixed(2)}s` : ''}</span></div><div><span>Voiceover</span><span>${p.voiceAssetId ? 'Included' : 'None'}</span></div><div><span>Music</span><span>${p.musicAssetId ? 'Included' : 'None'}</span></div><div><span>Captions</span><span>${p.captionsAssetId ? 'Supplied SRT' : 'None'}</span></div></div>${(p.overlays ?? []).map(item => `<p class="plan-note">${escape(item.text)} · ${duration(item.start)}–${duration(item.end)} · ${escape(item.style)} (${escape(item.font.split(':')[0])})</p>`).join('')}${p.appliedInstructions.map(n => `<p class="plan-note">${escape(n)}</p>`).join('')}${p.notes.map(n => `<p class="plan-note">${escape(n)}</p>`).join('')}` : '<div class="plan-empty">Check the timing, track choices and transition settings before generating a draft.</div>'}<button class="secondary" data-action="plan">${p ? 'Refresh' : 'Preview'} edit plan ↗</button>`;
 }
 function renderReview(force = false) {
   if (state.step !== 3 || !$('#screen')) return;
@@ -200,6 +207,21 @@ $('#main').addEventListener('click', async e => {
       settings[kind + 'AssetId'] = ids[0] ?? null;
       changed(); renderSound(); return;
     }
+    if (action === 'add-overlay' || action === 'remove-overlay') {
+      const overlays = state.project.settings.overlays ??= [];
+      if (action === 'add-overlay') {
+        if (overlays.length >= 30) throw new Error('Add up to 30 text overlays.');
+        const start = Math.max(0, ...overlays.map(item => item.end));
+        overlays.push({ text: '', start, end: start + 2 });
+        state.plan = null;
+      } else {
+        overlays.splice(Number(button.dataset.index), 1);
+        changed();
+      }
+      renderEdit();
+      if (action === 'add-overlay') document.querySelectorAll('[data-overlay="text"]')[overlays.length - 1]?.focus();
+      return;
+    }
     if (action === 'plan') { await previewPlan(); return; }
     if (action === 'render') { await generate(); return; }
     if (action === 'version') { state.jobId = button.dataset.id; renderReview(true); return; }
@@ -216,6 +238,13 @@ $('#main').addEventListener('click', async e => {
   } catch (error) { notify(error.message, true); }
 });
 $('#main').addEventListener('input', e => {
+  const overlayField = e.target.dataset.overlay;
+  if (overlayField && !state.busy) {
+    const overlay = state.project.settings.overlays[Number(e.target.dataset.index)];
+    overlay[overlayField] = overlayField === 'text' ? e.target.value : Number(e.target.value);
+    changed();
+    return;
+  }
   const key = e.target.dataset.setting; if (!key || state.busy) return;
   let value = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
   if (e.target.type === 'number' || e.target.type === 'range') value = Number(value);

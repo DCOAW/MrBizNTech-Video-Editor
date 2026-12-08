@@ -31,12 +31,14 @@ test('real upload → mixed-aspect silent/audio clips → crossfade → voice/mu
     const result = await r.json(); assert.equal(r.status, 201, JSON.stringify(result)); p = result;
   }
   const filters = await run('ffmpeg', ['-hide_banner', '-filters']);
+  const canOverlay = /\bdrawtext\b/.test(filters);
   const canCaption = /\bsubtitles\b/.test(filters);
   if (canCaption) {
     const r = await fetch(base + `/api/projects/${p.id}/assets?role=captions&name=captions.srt`, { method: 'POST', headers: { 'x-editor-token': token }, body: '1\n00:00:00,000 --> 00:00:01,000\nA real render.\n' });
     assert.equal(r.status, 201); p = await r.json();
   }
-  p.settings = { ...p.settings, transition: 'fade', transitionSeconds: 0.4, aspect: 'landscape', originalVolume: 0.3, musicVolume: 0.15, voiceStart: 0.2 };
+  p.settings = { ...p.settings, transition: 'fade', transitionSeconds: 0.4, aspect: 'landscape', originalVolume: 0.3, musicVolume: 0.15, voiceStart: 0.2,
+    overlays: canOverlay ? [{ text: '100%: [Test]', start: 0.5, end: 1 }] : [] };
   await request(`/api/projects/${p.id}`, 'PATCH', { settings: p.settings });
   const submitted = await request(`/api/projects/${p.id}/jobs`, 'POST'); const jobId = submitted.jobs[0].id;
   // A later change must not alter the render snapshot already in flight.
@@ -56,6 +58,13 @@ test('real upload → mixed-aspect silent/audio clips → crossfade → voice/mu
   function pixel(seconds) {
     const r = spawnSync('ffmpeg', ['-v', 'error', '-ss', String(seconds), '-i', output, '-vf', 'scale=1:1', '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']);
     assert.equal(r.status, 0, r.stderr.toString()); return [...r.stdout.slice(0, 3)];
+  }
+  if (canOverlay) {
+    const region = seconds => run('ffmpeg', ['-v', 'error', '-ss', String(seconds), '-i', output, '-vf',
+      'crop=320:60:320:64,scale=1:1', '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']);
+    const [before, visible, after] = await Promise.all([0.2, 0.7, 1.2].map(region));
+    assert.equal(before, after, 'Overlay is absent before and after its window.');
+    assert.notEqual(visible, before, 'Overlay changes pixels during its window.');
   }
   const first = pixel(0.3), last = pixel(3.3);
   assert.ok(first[0] > first[2] + 30, `First clip was not red: ${first}`);

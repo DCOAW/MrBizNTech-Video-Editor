@@ -2,7 +2,7 @@ export const defaults = Object.freeze({
   aspect: 'vertical', quality: 'draft', framing: 'contain', mode: 'join', targetSeconds: 60,
   transition: 'cut', transitionSeconds: 0.4, originalVolume: 1, voiceVolume: 1,
   musicVolume: 0.15, voiceStart: 0, duckMusic: true, musicFade: 1.5,
-  voiceAssetId: null, musicAssetId: null, voiceSequence: null, musicSequence: null, captionsAssetId: null, instructions: '',
+  voiceAssetId: null, musicAssetId: null, voiceSequence: null, musicSequence: null, captionsAssetId: null, instructions: '', overlays: null,
 });
 
 function number(value, name, min, max) {
@@ -34,6 +34,21 @@ export function validateSettings(input = {}) {
     if (ids !== null && (!Array.isArray(ids) || ids.length > 40 || ids.some(id => typeof id !== 'string' || !/^[a-f0-9-]{36}$/.test(id)))) {
       throw new Error('Each audio sequence supports up to 40 valid files.');
     }
+  }
+  const overlays = s.overlays ?? [];
+  if (!Array.isArray(overlays) || overlays.length > 30) throw new Error('Add up to 30 text overlays.');
+  s.overlays = overlays.map((overlay, index) => {
+    const text = overlay?.text?.trim?.();
+    if (!text || [...text].length > 140 || /[\x00-\x1f\x7f]/.test(text)) {
+      throw new Error(`Overlay ${index + 1} needs one line of text, up to 140 characters.`);
+    }
+    const start = number(overlay.start, 'Overlay start', 0, 7200);
+    const end = number(overlay.end, 'Overlay end', 0, 7200);
+    if (end - start < 0.1 - 1e-8) throw new Error('Each overlay needs at least 0.1 seconds.');
+    return { text, start, end };
+  }).sort((a, b) => a.start - b.start);
+  if (s.overlays.some((item, i) => i > 0 && item.start < s.overlays[i - 1].end)) {
+    throw new Error('Use non-overlapping text overlay segments.');
   }
   return s;
 }
@@ -126,7 +141,12 @@ export function buildPlan(project) {
   const [width, height] = s.aspect === 'vertical' ? [size, size * 16 / 9] : s.aspect === 'landscape' ? [size * 16 / 9, size] : [size, size];
   let cursor = 0;
   for (const segment of segments) { segment.timelineStart = cursor; cursor += segment.duration - transition; }
-  return { settings: s, segments, duration, transitionSeconds: transition, width, height, fps: 30,
+  const overlays = s.overlays.map(overlay => {
+    if (overlay.end > duration + 1e-8) throw new Error('Text overlay ends after the video. Shorten the overlay or extend the edit.');
+    const headline = [...overlay.text].length <= 36;
+    return { ...overlay, style: headline ? 'Headline' : 'Editorial note', font: headline ? 'Sans:style=Bold' : 'Serif' };
+  });
+  return { overlays, settings: s, segments, duration, transitionSeconds: transition, width, height, fps: 30,
     appliedInstructions: applied, notes, voiceAssetId: voice?.id ?? null, musicAssetId: music?.id ?? null,
     voiceAssetIds: voiceTracks.map(a => a.id), musicAssetIds: musicTracks.map(a => a.id), captionsAssetId: s.captionsAssetId };
 }
