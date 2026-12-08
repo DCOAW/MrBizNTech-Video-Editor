@@ -1,3 +1,5 @@
+import { fonts, validateDesign, resolveOverlayDesign } from './overlay-design.mjs';
+
 export const defaults = Object.freeze({
   aspect: 'vertical', quality: 'draft', framing: 'contain', mode: 'join', targetSeconds: 60,
   transition: 'cut', transitionSeconds: 0.4, originalVolume: 1, voiceVolume: 1,
@@ -45,7 +47,8 @@ export function validateSettings(input = {}) {
     const start = number(overlay.start, 'Overlay start', 0, 7200);
     const end = number(overlay.end, 'Overlay end', 0, 7200);
     if (end - start < 0.1 - 1e-8) throw new Error('Each overlay needs at least 0.1 seconds.');
-    return { text, start, end };
+    const design = validateDesign(overlay.design);
+    return design ? { text, start, end, design } : { text, start, end };
   }).sort((a, b) => a.start - b.start);
   if (s.overlays.some((item, i) => i > 0 && item.start < s.overlays[i - 1].end)) {
     throw new Error('Use non-overlapping text overlay segments.');
@@ -85,6 +88,18 @@ function overlayLines(text) {
     if (rest.length) lines.push(rest.join(''));
     if (lines.length <= 3) return lines;
   }
+}
+
+export function outputDimensions({ aspect, quality }) {
+  const size = quality === 'final' ? 1080 : 540;
+  return aspect === 'vertical' ? [size, size * 16 / 9] : aspect === 'landscape' ? [size * 16 / 9, size] : [size, size];
+}
+
+export function planOverlay(overlay) {
+  const headline = [...overlay.text].length <= 36;
+  const appearance = resolveOverlayDesign(overlay.design, headline);
+  const font = appearance.legacy ? (headline ? 'Sans:style=Bold' : 'Serif') : fonts[appearance.font].label;
+  return { ...overlay, lines: overlayLines(overlay.text), style: appearance.label, font, appearance };
 }
 
 export function buildPlan(project) {
@@ -155,14 +170,12 @@ export function buildPlan(project) {
   }
   if (voice && s.originalVolume > 0) notes.push('Original clip sound will play with the voiceover. Lower it if the two speech tracks compete.');
   if (transition && transition < s.transitionSeconds - 0.04) notes.push('Transition length was reduced to fit the shortest clip.');
-  const size = s.quality === 'final' ? 1080 : 540;
-  const [width, height] = s.aspect === 'vertical' ? [size, size * 16 / 9] : s.aspect === 'landscape' ? [size * 16 / 9, size] : [size, size];
+  const [width, height] = outputDimensions(s);
   let cursor = 0;
   for (const segment of segments) { segment.timelineStart = cursor; cursor += segment.duration - transition; }
   const overlays = s.overlays.map(overlay => {
     if (overlay.end > duration + 1e-8) throw new Error('Text overlay ends after the video. Shorten the overlay or extend the edit.');
-    const headline = [...overlay.text].length <= 36;
-    return { ...overlay, lines: overlayLines(overlay.text), style: headline ? 'Headline' : 'Editorial note', font: headline ? 'Sans:style=Bold' : 'Serif' };
+    return planOverlay(overlay);
   });
   return { overlays, settings: s, segments, duration, transitionSeconds: transition, width, height, fps: 30,
     appliedInstructions: applied, notes, voiceAssetId: voice?.id ?? null, musicAssetId: music?.id ?? null,

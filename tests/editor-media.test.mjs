@@ -99,7 +99,11 @@ test('real upload → mixed-aspect silent/audio clips → crossfade → voice/mu
   const partial = await fetch(base + `/api/projects/${p.id}/jobs/${jobId}/video`, { headers: { Range: 'bytes=0-31' } });
   assert.equal(partial.status, 206); assert.equal((await partial.arrayBuffer()).byteLength, 32);
   const original = await readFile(red); const stored = await readFile(join(dir, 'store', p.id, 'media', p.assets[0].storageName)); assert.deepEqual(stored, original);
-  await request(`/api/projects/${p.id}`, 'PATCH', { settings: { ...p.settings, transition: 'cut', voiceAssetId: null, musicAssetId: null, voiceSequence: [], musicSequence: [], captionsAssetId: null } });
+  const styledOverlays = canOverlay ? ['left', 'center', 'right'].map((align, i) => ({
+    text: 'HHHH\nHH', start: i * 0.5, end: (i + 1) * 0.5,
+    design: { template: 'technical', align, font: ['sans', 'serif', 'mono'][i], size: 60 + 12 * i, background: i === 2 ? 'clear' : 'navy' },
+  })) : [];
+  await request(`/api/projects/${p.id}`, 'PATCH', { settings: { ...p.settings, overlays: styledOverlays, transition: 'cut', voiceAssetId: null, musicAssetId: null, voiceSequence: [], musicSequence: [], captionsAssetId: null } });
   const second = await request(`/api/projects/${p.id}/jobs`, 'POST'); const secondId = second.jobs.at(-1).id;
   for (let attempt = 0; attempt < 200; attempt++) {
     const current = await request(`/api/projects/${p.id}`); job = current.jobs.find(j => j.id === secondId);
@@ -107,6 +111,44 @@ test('real upload → mixed-aspect silent/audio clips → crossfade → voice/mu
     await new Promise(resolve => setTimeout(resolve, 250));
   }
   assert.equal(job.status, 'completed', job.error); assert.ok(Math.abs(job.output.duration - 4) < 0.15);
+  // On this red footage and the neutral preview, only the lettering has a bright green channel.
+  const rendered = join(dir, 'store', p.id, 'jobs', secondId, 'draft.mp4');
+  for (const [i, item] of styledOverlays.entries()) {
+    const preview = await fetch(base + '/api/overlay-preview', { method: 'POST',
+      headers: { 'x-editor-token': token, 'content-type': 'application/json' },
+      body: JSON.stringify({ ...item, aspect: 'landscape', quality: 'draft' }) });
+    assert.equal(preview.status, 200);
+    const decode = (input, args) => {
+      const frame = spawnSync('ffmpeg', ['-v', 'error', ...args, '-frames:v', '1', '-pix_fmt', 'rgb24',
+        '-f', 'rawvideo', 'pipe:1'], { input, maxBuffer: 4_000_000 });
+      assert.equal(frame.status, 0, frame.stderr.toString());
+      return frame.stdout;
+    };
+    const sample = decode(Buffer.from(await preview.arrayBuffer()), ['-i', 'pipe:0']);
+    const height = sample.length / (960 * 3);
+    const frame = decode(undefined, ['-ss', String(item.start + 0.2), '-i', rendered, '-vf', `crop=960:${height}:0:20`]);
+    assert.equal(frame.length, sample.length);
+    const bands = [];
+    let band, common = 0, union = 0;
+    for (let y = 0; y < height; y++) {
+      let min = 960, max = -1;
+      for (let x = 0; x < 960; x++) {
+        const green = (y * 960 + x) * 3 + 1;
+        const a = sample[green] > 175, b = frame[green] > 175;
+        if (a && b) common++;
+        if (a || b) union++;
+        if (b) { min = Math.min(min, x); max = x; }
+      }
+      if (max < 0) { band = null; continue; }
+      if (!band) { band = { min, max }; bands.push(band); }
+      band.min = Math.min(band.min, min); band.max = Math.max(band.max, max);
+    }
+    assert.ok(common / union > 0.9, `Preview and encoded text pixels match for ${item.design.align}: ${common / union}`);
+    assert.equal(bands.length, 2);
+    const anchor = ({ min, max }) => [min, (min + max) / 2, max][i];
+    assert.ok(Math.abs(anchor(bands[0]) - anchor(bands[1])) < 3);
+    assert.ok(Math.abs(anchor(bands[0]) - [62, 480, 892][i]) < 12);
+  }
   const third = await request(`/api/projects/${p.id}/jobs`, 'POST'); const thirdId = third.jobs.at(-1).id;
   await request(`/api/projects/${p.id}/jobs/${thirdId}/cancel`, 'POST');
   for (let attempt = 0; attempt < 100; attempt++) {

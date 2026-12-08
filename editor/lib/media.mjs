@@ -1,5 +1,9 @@
+import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
+import fontWidths from './font-widths.json' with { type: 'json' };
+import { fonts } from './overlay-design.mjs';
 import { spawn } from 'node:child_process';
-import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 export function run(command, args, { cwd, onProgress, signal, timeout = 0 } = {}) {
@@ -43,6 +47,65 @@ export async function checkTools() {
 
 const ff = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-filter_complex_threads', '1'];
 const sec = value => Number(value.toFixed(6)).toString();
+
+async function overlayFilters(item, { width, height }, dir, index) {
+  const { appearance, lines } = item;
+  // Printable ASCII advances are rounded up from the bundled TTF metrics,
+  // in hundredths of an em. Reserve a full wide glyph for other characters.
+  const widthInEms = line => [...line].reduce((sum, character) =>
+    sum + (fontWidths[appearance.font][character.codePointAt(0) - 32] ?? 110) / 100, 0);
+  const longest = appearance.legacy ? 1.1 * Math.max(...lines.map(line => [...line].length))
+    : Math.max(1, ...lines.map(widthInEms));
+  const headline = item.style === 'Headline';
+  const preferred = appearance.size === null
+    ? Math.round(Math.min(width * (headline ? 0.035 : 0.029), height * 0.068))
+    : Math.round(appearance.size * Math.min(width, height) / 1080);
+  const fontSize = Math.max(1, Math.min(preferred, Math.floor(width * 0.85 / longest)));
+  if (appearance.legacy) {
+    const file = `overlay-${index}.txt`;
+    await writeFile(join(dir, file), lines.join('\n'));
+    return [`drawtext=textfile=${file}:expansion=none:font='${item.font.replaceAll(':', '\\:')}':fontsize=${fontSize}:line_spacing=${Math.round(fontSize * 0.22)}:fontcolor=${headline ? '0xcbf582' : 'white'}:box=1:boxcolor=0x101713@0.90:boxborderw=${Math.ceil(fontSize / 2)}:x=(w-tw)/2:y=h*0.13`];
+  }
+
+  const font = fonts[appearance.font].file;
+  // Relative, controlled names also work when the project path contains filter punctuation.
+  await copyFile(fileURLToPath(new URL('../fonts/' + font, import.meta.url)), join(dir, font));
+  const pad = Math.ceil(fontSize * 0.45), margin = Math.ceil(width * 0.05);
+  const top = Math.round(height * 0.13), leading = Math.ceil(fontSize * 1.28);
+  const fill = appearance.fill;
+  const filters = [];
+  if (fill) {
+    filters.push(`drawbox=x=${margin}:y=${top - pad}:w=${width - 2 * margin}:h=${leading * lines.length + 2 * pad}:color=${fill}:t=fill`);
+  }
+  const inset = margin + pad;
+  const x = { left: inset, center: '(w-tw)/2', right: `w-tw-${inset}` }[appearance.align];
+  for (const [row, text] of lines.entries()) {
+    if (!text.trim()) continue;
+    const file = `overlay-${index}-line-${row}.txt`;
+    await writeFile(join(dir, file), text);
+    const baseline = top + fontSize + row * leading;
+    const outline = fill ? '' : `:borderw=${Math.max(1, Math.round(fontSize / 24))}:bordercolor=black@0.8`;
+    filters.push(`drawtext=textfile=${file}:expansion=none:fontfile=${font}:fontsize=${fontSize}:fontcolor=${appearance.color}${outline}:x=${x}:y=${baseline}-ascent`);
+  }
+  return filters;
+}
+
+// Produce a single frame using the export filters. Crop the title area for a readable browser preview.
+export async function overlayPreview(item, width, height, signal) {
+  const dir = await mkdtemp(join(tmpdir(), 'overlay-preview-'));
+  try {
+    const filters = await overlayFilters(item, { width, height }, dir, 0);
+    const top = Math.max(0, Math.floor(height * 0.13 - Math.min(width, height) * 0.09));
+    const cropHeight = Math.min(height - top, Math.ceil(Math.max(width * 0.20,
+      Math.min(width, height) * (0.22 + item.lines.length * (item.appearance.size ?? 72) * 1.28 / 1080))));
+    filters.push(`crop=iw:${cropHeight}:0:${top}`, `scale=${Math.min(960, width)}:-1`);
+    await run('ffmpeg', [...ff, '-f', 'lavfi', '-i', `color=c=0x596468:s=${width}x${height}`,
+      '-vf', filters.join(','), '-frames:v', '1', '-threads', '1', 'preview.png'], { cwd: dir, signal, timeout: 10000 });
+    return await readFile(join(dir, 'preview.png'));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
 
 export async function renderProject({ project, plan, projectDir, jobId, onUpdate, signal }) {
   const dir = join(projectDir, 'jobs', jobId); await mkdir(dir, { recursive: true });
@@ -125,13 +188,9 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     const filters = await run('ffmpeg', ['-hide_banner', '-filters'], { signal });
     if (!/\bdrawtext\b/.test(filters)) throw new Error('Text overlays need FFmpeg with drawtext. On Mac install ffmpeg-full and put its bin folder first on PATH.');
     for (const [i, item] of plan.overlays.entries()) {
-      const file = `overlay-${i}.txt`;
-      await writeFile(join(dir, file), item.lines.join('\n'));
-      const headline = item.style === 'Headline';
-      const longestLine = Math.max(...item.lines.map(line => [...line].length));
-      const preferredSize = Math.round(Math.min(plan.width * (headline ? 0.035 : 0.029), plan.height * 0.068));
-      const fontSize = Math.min(preferredSize, Math.floor(plan.width * 0.85 / (1.1 * longestLine)));
-      videoFilters.push(`drawtext=textfile=${file}:expansion=none:font='${item.font.replaceAll(':', '\\:')}':fontsize=${fontSize}:line_spacing=${Math.round(fontSize * 0.22)}:fontcolor=${headline ? '0xcbf582' : 'white'}:box=1:boxcolor=0x101713@0.90:boxborderw=${Math.ceil(fontSize / 2)}:x=(w-tw)/2:y=h*0.13:enable='gte(t,${sec(item.start)})*lt(t,${sec(item.end)})'`);
+      const itemFilters = await overlayFilters(item, plan, dir, i);
+      const window = `:enable='gte(t,${sec(item.start)})*lt(t,${sec(item.end)})'`;
+      videoFilters.push(...itemFilters.map(filter => filter + window));
     }
   }
   if (videoFilters.length) args.push('-vf', videoFilters.join(','), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-threads', '2');

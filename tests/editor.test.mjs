@@ -138,3 +138,21 @@ test('scene naming sorts numerically, keeps duplicate scenes stable and puts unn
   const clips = assets.map(asset => ({ assetId: asset.id }));
   assert.deepEqual(sortSceneClips(clips, assets).map(c => c.assetId), [4, 2, 3, 1, 0]);
 });
+
+test('overlay designs are validated per segment and saved projects retain automatic styling', () => {
+  const project = fixture();
+  const design = { template: 'quote', align: 'right', font: 'mono', size: 80, background: 'clear' };
+  project.settings.overlays = [{ text: 'Existing', start: 0, end: 1 }, { text: 'Custom', start: 1, end: 2, design }];
+  const [legacy, custom] = buildPlan(project).overlays;
+  assert.equal(legacy.appearance.legacy, true);
+  assert.equal(custom.appearance.legacy, false);
+  assert.equal(custom.font, 'Liberation Mono');
+  assert.deepEqual(JSON.parse(JSON.stringify(custom.design)), design);
+  project.settings.overlays[1].design = { background: 'custom', tint: '#ffffaa' };
+  assert.equal(buildPlan(project).overlays[1].appearance.color, 'black');
+  for (const invalid of [{ template: 'missing' }, { font: ['sans'] }, { align: 'top' }, { size: 9 },
+    { size: 161 }, { size: '72' }, { background: '__proto__' }, { background: 'custom', tint: 'bad value' }]) {
+    project.settings.overlays[1].design = invalid;
+    assert.throws(() => buildPlan(project), /Choose|size/);
+  }
+});

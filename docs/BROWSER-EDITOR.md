@@ -172,9 +172,18 @@ Press Return to choose where the lines break. Each overlay supports up to
 three lines and 140 characters total, including line breaks. If you type a
 single long line, the editor wraps it automatically. Preview the edit plan
 to see the line breaks that will appear in the MP4.
-Short text uses a bold sans-serif headline with a lime accent. Longer text uses
-a white serif style. The edit plan shows the chosen style before rendering.
-Overlays are burned into the MP4 and can coexist with supplied captions.
+Open **Style overlay** to compare **Headline**, **Interview quote** and **Tech note**
+with your own text. **Automatic** keeps the original short-headline/long-note behavior.
+Selecting a template resets that overlay's overrides. Choose left, center or right
+alignment, a bundled font, a font size from 12–160 px at Full HD, and a charcoal,
+warm paper, midnight blue, transparent or custom-color background. Text on
+a custom background automatically switches to black or white for contrast. Draft quality scales sizes
+proportionally. Long lines shrink when needed to fit the frame.
+
+The style preview shows the top of the output frame on a neutral backdrop. It
+uses the same FFmpeg filters as the MP4, updates as you type and works before
+uploading footage. Generate a draft to see the style over your footage. Each
+overlay saves its own settings and can coexist with supplied captions.
 
 Check for text rendering support with `ffmpeg -filters | grep drawtext`.
 If your Mac build lacks it, run `brew install ffmpeg-full` and start the editor with
