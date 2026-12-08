@@ -52,13 +52,30 @@ try {
   await page.locator('.step[data-step="2"]').click();
   await page.locator('select[data-setting="mode"]').selectOption('voiceover');
   await page.locator('textarea[data-setting="instructions"]').fill('Soft crossfades. Mute original audio. Lower music.');
+  const overlayText = 'New worlds\nReal possibilities\nBuild with us';
+  await page.getByRole('button', { name: 'Add text overlay' }).click();
+  const overlay = page.getByLabel('Overlay 1 text');
+  await overlay.fill(overlayText + '\nFourth line');
+  await page.getByRole('button', { name: 'Preview edit plan' }).click();
+  await page.getByText(/Overlay 1 exceeds the limit/).waitFor();
+  assert.equal(await overlay.inputValue(), overlayText + '\nFourth line');
+  await overlay.fill(overlayText);
   await page.getByRole('button', { name: 'Preview edit plan' }).click();
   await page.getByText('Original clip audio muted', { exact: true }).waitFor();
+  assert.equal(await page.locator('.overlay-lines').innerText(), overlayText);
+  await page.reload(); await page.locator('.clip').nth(1).waitFor();
+  await page.locator('.step[data-step="2"]').click();
+  assert.equal(await overlay.inputValue(), overlayText);
+  await page.getByRole('button', { name: 'Preview edit plan' }).click();
+  await page.locator('.overlay-lines').waitFor();
   await page.screenshot({ path: join(evidence, '04-edit-desktop.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: join(evidence, '05-edit-mobile.png'), fullPage: true });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Mobile edit screen must not overflow horizontally.');
   await page.setViewportSize({ width: 1440, height: 1050 });
+  if (!/\bdrawtext\b/.test(await run('ffmpeg', ['-hide_banner', '-filters']))) {
+    await page.getByRole('button', { name: 'Remove overlay 1' }).click();
+  }
   await page.getByRole('button', { name: 'Generate draft' }).click();
   await page.locator('.review-player video').waitFor({ timeout: 90000 });
   await page.locator('.review-player video').evaluate(async video => { video.currentTime = 1; await video.play(); video.pause(); });

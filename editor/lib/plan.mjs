@@ -38,9 +38,9 @@ export function validateSettings(input = {}) {
   const overlays = s.overlays ?? [];
   if (!Array.isArray(overlays) || overlays.length > 30) throw new Error('Add up to 30 text overlays.');
   s.overlays = overlays.map((overlay, index) => {
-    const text = overlay?.text?.trim?.();
-    if (!text || [...text].length > 140 || /[\x00-\x1f\x7f]/.test(text)) {
-      throw new Error(`Overlay ${index + 1} needs one line of text, up to 140 characters.`);
+    const text = typeof overlay?.text === 'string' ? overlay.text.replace(/\r\n?|[\u2028\u2029]/g, '\n') : '';
+    if (!text.trim() || text.split('\n').length > 3 || [...text].length > 140 || /[\x00-\x09\x0b-\x1f\x7f]/.test(text)) {
+      throw new Error(`Overlay ${index + 1} needs 1–3 lines of text and up to 140 characters total.`);
     }
     const start = number(overlay.start, 'Overlay start', 0, 7200);
     const end = number(overlay.end, 'Overlay end', 0, 7200);
@@ -67,6 +67,24 @@ export function interpretDirections(settings) {
   if (/\b(?:lower|quieter) music\b/.test(text)) { s.musicVolume = Math.min(s.musicVolume, 0.1); applied.push('Music lowered to at most 10%'); }
   if (text.trim()) notes.push('Only the supported transition and audio phrases above affect this draft. Other creative directions remain notes; scene understanding, automatic captions and beat detection are not included.');
   return { settings: s, applied, notes };
+}
+
+function overlayLines(text) {
+  if (text.includes('\n')) return text.split('\n');
+  // Keep the original 24-character wrap where it fits. Widen only when
+  // necessary to keep the whole message within three displayed lines.
+  const characters = [...text.trim().replace(/ +/g, ' ')];
+  for (let width = 24; ; width++) {
+    const rest = characters.slice();
+    const lines = [];
+    while (rest.length > width) {
+      const space = rest.lastIndexOf(' ', width);
+      lines.push(rest.splice(0, space > 0 ? space : width).join(''));
+      if (rest[0] === ' ') rest.shift();
+    }
+    if (rest.length) lines.push(rest.join(''));
+    if (lines.length <= 3) return lines;
+  }
 }
 
 export function buildPlan(project) {
@@ -144,7 +162,7 @@ export function buildPlan(project) {
   const overlays = s.overlays.map(overlay => {
     if (overlay.end > duration + 1e-8) throw new Error('Text overlay ends after the video. Shorten the overlay or extend the edit.');
     const headline = [...overlay.text].length <= 36;
-    return { ...overlay, style: headline ? 'Headline' : 'Editorial note', font: headline ? 'Sans:style=Bold' : 'Serif' };
+    return { ...overlay, lines: overlayLines(overlay.text), style: headline ? 'Headline' : 'Editorial note', font: headline ? 'Sans:style=Bold' : 'Serif' };
   });
   return { overlays, settings: s, segments, duration, transitionSeconds: transition, width, height, fps: 30,
     appliedInstructions: applied, notes, voiceAssetId: voice?.id ?? null, musicAssetId: music?.id ?? null,
