@@ -1,3 +1,6 @@
+import { clearStylePreview, designerMarkup, refreshStylePreview } from './overlay-designer.js';
+
+let designerIndex = 0;
 const $ = selector => document.querySelector(selector);
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const state = { project: null, projects: [], step: 0, token: '', tools: null, busy: false, plan: null, jobId: null, dirty: false, revision: 0 };
@@ -34,7 +37,7 @@ function renderSidebar() {
   $('#projects').innerHTML = state.projects.length ? state.projects.map(p => `<button class="project-link ${state.project?.id === p.id ? 'active' : ''}" data-project="${p.id}" ${state.busy ? 'disabled' : ''}><strong>${escape(p.name)}</strong><small>${p.clips} clip${p.clips === 1 ? '' : 's'} · ${p.latestJob ? escape(p.latestJob.status) : 'In progress'}</small></button>`).join('') : '<p class="empty-projects">Your next story starts<br>with a new project.</p>';
 }
 async function openProject(id) {
-  await saveNow(); state.project = await api(`/api/projects/${id}`); state.dirty = false; state.revision++;
+  await saveNow(); designerIndex = 0; state.project = await api(`/api/projects/${id}`); state.dirty = false; state.revision++;
   state.plan = null; state.jobId = state.project.jobs.at(-1)?.id ?? null; state.step = 0; reviewSignature = '';
   localStorage.setItem('mrbizntech-project', id); $('#save-status').textContent = 'All changes saved'; render();
 }
@@ -46,6 +49,7 @@ function footer(text, nextLabel = 'Continue', nextStep = state.step + 1) {
   return `<div class="step-footer"><p>${text}</p><div class="buttons">${state.step ? `<button class="secondary" data-step="${state.step - 1}">← Back</button>` : ''}<button class="primary" data-step="${nextStep}">${nextLabel} →</button></div></div>`;
 }
 function render() {
+  clearStylePreview();
   renderSidebar(); $('#breadcrumb').textContent = state.project?.name.toUpperCase() ?? 'WORKSPACE';
   if (!state.project) {
     $('#main').innerHTML = `<section class="welcome"><div class="eyebrow">YOUR FOOTAGE. YOUR PERSPECTIVE.</div><h1>From raw moments<br>to <span>a finished story.</span></h1><p class="description">Bring your clips, add your voice, and shape the rhythm. One workspace for the stories only you can tell.</p><button class="primary" data-action="new">Start your first project ↗</button><div class="welcome-grid"><div class="panel"><span class="num">01 / COLLECT</span><h3>Bring it all together.</h3><p>Upload your raw footage. Choose the sequence and the moments to keep.</p></div><div class="panel"><span class="num">02 / SHAPE</span><h3>Find your rhythm.</h3><p>Add narration and music. Set the length, framing and transitions.</p></div><div class="panel"><span class="num">03 / SHARE</span><h3>Make the final cut.</h3><p>Render a draft, review it, then download your finished MP4.</p></div></div><div class="welcome-footer">BUILT FOR YOUR VOICE · MRBIZNTECH</div></section>`;
@@ -98,6 +102,11 @@ function renderSound() {
     <div class="panel sound-settings"><div>${range('originalVolume', 'Original clip sound')}<p class="field-hint">Use 0% to mute camera audio.</p></div><div>${range('voiceVolume', 'Voiceover level')}<label class="field">Voiceover starts at / seconds<input type="number" min="0" max="3600" step="0.1" value="${s.voiceStart}" data-setting="voiceStart"></label></div><div>${range('musicVolume', 'Music level')}<label class="check-label"><input type="checkbox" data-setting="duckMusic" ${s.duckMusic ? 'checked' : ''}>Lower music under voice and original sound</label></div></div>
     <div class="panel caption-card"><div><h3>Have a caption file?</h3><p>Optional SRT subtitles must already match the finished edit’s timing. Automatic transcription is a later step.</p>${trackOptions('captions', 'captionsAssetId')}</div><button class="secondary" data-action="browse" data-role="captions">Upload SRT ＋</button><input class="file-input" id="captions-files" type="file" data-role="captions" accept=".srt" aria-label="Upload SRT captions"></div>${footer('You can add or replace tracks later. Existing drafts keep their original mix.', 'Shape the edit', 2)}`;
 }
+function updateStylePreview() {
+  const panel = document.querySelector('.overlay-designer[open]');
+  const settings = state.project.settings;
+  refreshStylePreview(panel, panel && settings.overlays[Number(panel.dataset.index)], settings, state.token);
+}
 function renderEdit() {
   const s = state.project.settings;
   const selectField = (key, label, options, hint = '') => `<label class="field">${label}<select data-setting="${key}">${options.map(([value, name]) => `<option value="${value}"${selected(s[key], value)}>${name}</option>`).join('')}</select>${hint ? `<span class="field-hint">${hint}</span>` : ''}</label>`;
@@ -116,9 +125,11 @@ function renderEdit() {
       <label class="field">Overlay ${i + 1} text<textarea rows="3" aria-describedby="overlay-help" data-overlay="text" data-index="${i}">\n${escape(item.text)}</textarea></label>
       <div class="form-grid"><label class="field">Start (seconds)<input type="number" min="0" step="0.01" data-overlay="start" data-index="${i}" value="${item.start}"></label>
       <label class="field">End (seconds)<input type="number" min="0" step="0.01" data-overlay="end" data-index="${i}" value="${item.end}"></label></div>
+      ${designerMarkup(item, i, designerIndex === i)}
       <button class="secondary" data-action="remove-overlay" data-index="${i}">Remove overlay ${i + 1}</button></div>`).join('')}
     <button class="secondary" data-action="add-overlay">Add text overlay ＋</button></div></div><aside class="panel plan-panel" id="plan-panel"></aside></div><div class="step-footer"><p>Review the plan, then generate a draft. You can revise and render another version.</p><div class="buttons"><button class="secondary" data-step="1">← Sound</button><button class="primary" data-action="render">Generate draft ↗</button></div></div>`;
   renderPlan();
+  updateStylePreview();
 }
 function renderPlan() {
   const el = $('#plan-panel'); if (!el) return;
@@ -189,6 +200,13 @@ $('#main').addEventListener('click', async e => {
   const button = e.target.closest('button'); if (!button || state.busy) return;
   try {
     if (button.dataset.step !== undefined) { state.step = Number(button.dataset.step); reviewSignature = ''; render(); return; }
+    if (button.dataset.template) {
+      designerIndex = Number(button.dataset.index);
+      state.project.settings.overlays[designerIndex].design = { template: button.dataset.template };
+      changed(); renderEdit();
+      document.querySelector(`.overlay-designer[open] [data-template="${button.dataset.template}"]`)?.focus();
+      return;
+    }
     const action = button.dataset.action;
     if (action === 'new') { $('#new-project').click(); return; }
     if (action === 'browse') { $(`#${button.dataset.role}-files`).click(); return; }
@@ -215,10 +233,13 @@ $('#main').addEventListener('click', async e => {
       if (action === 'add-overlay') {
         if (overlays.length >= 30) throw new Error('Add up to 30 text overlays.');
         const start = Math.max(0, ...overlays.map(item => item.end));
+        designerIndex = overlays.length;
         overlays.push({ text: '', start, end: start + 2 });
         state.plan = null;
       } else {
-        overlays.splice(Number(button.dataset.index), 1);
+        const removed = Number(button.dataset.index);
+        overlays.splice(removed, 1);
+        if (designerIndex >= removed) designerIndex = Math.max(0, designerIndex - 1);
         changed();
       }
       renderEdit();
@@ -240,11 +261,27 @@ $('#main').addEventListener('click', async e => {
     changed(); renderFootage();
   } catch (error) { notify(error.message, true); }
 });
+$('#main').addEventListener('toggle', e => {
+  const panel = e.target;
+  if (!panel.matches('.overlay-designer') || !panel.isConnected) return;
+  if (panel.open) { designerIndex = Number(panel.dataset.index); updateStylePreview(); }
+  else if (!document.querySelector('.overlay-designer[open]')) { designerIndex = -1; clearStylePreview(); }
+}, true);
 $('#main').addEventListener('input', e => {
+  const setting = e.target.dataset.design;
+  if (setting && !state.busy) {
+    const item = state.project.settings.overlays[Number(e.target.dataset.index)];
+    const design = item.design ??= { template: 'auto' };
+    if (e.target.value === '') delete design[setting];
+    else design[setting] = setting === 'size' ? Number(e.target.value) : e.target.value;
+    if (setting === 'background') e.target.closest('.design-fields').querySelector('.custom-tint').hidden = design.background !== 'custom';
+    changed(); updateStylePreview(); return;
+  }
   const overlayField = e.target.dataset.overlay;
   if (overlayField && !state.busy) {
     const overlay = state.project.settings.overlays[Number(e.target.dataset.index)];
     overlay[overlayField] = overlayField === 'text' ? e.target.value : Number(e.target.value);
+    if (overlayField === 'text' && Number(e.target.dataset.index) === designerIndex) updateStylePreview();
     changed();
     return;
   }
@@ -254,6 +291,7 @@ $('#main').addEventListener('input', e => {
   if (e.target.dataset.volume) { value /= 100; const out = $(`#${key}-out`); if (out) out.value = `${Math.round(value * 100)}%`; }
   if (key.endsWith('AssetId') && !value) value = null;
   state.project.settings[key] = value; changed();
+  if (key === 'aspect' || key === 'quality') updateStylePreview();
   if (key.endsWith('AssetId') && state.step === 1) renderSound();
 });
 $('#main').addEventListener('change', e => {

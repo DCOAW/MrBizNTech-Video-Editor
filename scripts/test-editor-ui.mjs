@@ -60,20 +60,38 @@ try {
   await page.getByText(/Overlay 1 exceeds the limit/).waitFor();
   assert.equal(await overlay.inputValue(), overlayText + '\nFourth line');
   await overlay.fill(overlayText);
+  const panel = page.locator('.overlay-designer[open]');
+  const canDraw = /\bdrawtext\b/.test(await run('ffmpeg', ['-hide_banner', '-filters']));
+  assert.deepEqual(await panel.locator('.template-example').allTextContents(), Array(4).fill(overlayText));
+  await panel.getByRole('button', { name: 'Interview quote template' }).click();
+  await panel.getByLabel('Font', { exact: true }).selectOption('mono');
+  await panel.getByLabel('Font size (Full HD px)').fill('76');
+  await panel.getByLabel('Text alignment').selectOption('right');
+  await panel.getByLabel('Text background').selectOption('custom');
+  await panel.getByLabel('Background color').fill('#132d42');
+  if (canDraw) await page.waitForFunction(() => document.querySelector('.style-preview img')?.naturalWidth > 0);
+
   await page.getByRole('button', { name: 'Preview edit plan' }).click();
   await page.getByText('Original clip audio muted', { exact: true }).waitFor();
   assert.equal(await page.locator('.overlay-lines').innerText(), overlayText);
   await page.reload(); await page.locator('.clip').nth(1).waitFor();
   await page.locator('.step[data-step="2"]').click();
   assert.equal(await overlay.inputValue(), overlayText);
+  assert.equal(await panel.getByLabel('Text alignment').inputValue(), 'right');
+  assert.equal(await panel.getByLabel('Text background').inputValue(), 'custom');
+  assert.equal(await panel.getByLabel('Background color').inputValue(), '#132d42');
+  assert.equal(await panel.getByLabel('Font', { exact: true }).inputValue(), 'mono');
+  assert.equal(await panel.getByLabel('Font size (Full HD px)').inputValue(), '76');
+  assert.equal(await panel.getByRole('button', { name: 'Interview quote template' }).getAttribute('aria-pressed'), 'true');
   await page.getByRole('button', { name: 'Preview edit plan' }).click();
   await page.locator('.overlay-lines').waitFor();
+  if (canDraw) await page.waitForFunction(() => document.querySelector('.style-preview img')?.naturalWidth > 0);
   await page.screenshot({ path: join(evidence, '04-edit-desktop.png'), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: join(evidence, '05-edit-mobile.png'), fullPage: true });
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'Mobile edit screen must not overflow horizontally.');
   await page.setViewportSize({ width: 1440, height: 1050 });
-  if (!/\bdrawtext\b/.test(await run('ffmpeg', ['-hide_banner', '-filters']))) {
+  if (!canDraw) {
     await page.getByRole('button', { name: 'Remove overlay 1' }).click();
   }
   await page.getByRole('button', { name: 'Generate draft' }).click();

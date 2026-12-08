@@ -8,8 +8,9 @@ import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { audioIds, buildPlan, defaults, sortSceneClips, validateSettings } from './lib/plan.mjs';
-import { checkTools, probe, renderProject, run } from './lib/media.mjs';
+import { audioIds, buildPlan, defaults, outputDimensions, planOverlay, sortSceneClips, validateSettings } from './lib/plan.mjs';
+import { fonts } from './lib/overlay-design.mjs';
+import { checkTools, overlayPreview, probe, renderProject, run } from './lib/media.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const uuid = /^[a-f0-9-]{36}$/;
@@ -57,6 +58,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
   await mkdir(dataDir, { recursive: true });
   const token = randomBytes(32).toString('hex'), locks = new Map(), live = new Map(), queue = [];
   const tools = await checkTools();
+  let previewsRunning = 0;
   let active = null, pumping = null, closing = false;
   const location = id => { if (!uuid.test(id)) throw new Error('Invalid project id.'); return join(dataDir, id); };
   const loadProject = async id => JSON.parse(await readFile(join(location(id), 'project.json'), 'utf8'));
@@ -118,6 +120,21 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         }
       }
       if (req.method === 'GET' && pathname === '/api/status') { json(res, 200, { token, tools, maxUploadBytes: maxUploadGB * 1024 ** 3 }); return; }
+      if (pathname === '/api/overlay-preview' && req.method === 'POST') {
+        const { text, design, aspect, quality } = await body(req);
+        const settings = validateSettings({ aspect, quality, overlays: [{ text, design, start: 0, end: 1 }] });
+        if (previewsRunning >= 4) { json(res, 429, { error: 'Preview is busy. Try again in a moment.' }); return; }
+        const controller = new AbortController();
+        res.once('close', () => controller.abort());
+        previewsRunning++;
+        try {
+          const [width, height] = outputDimensions(settings);
+          const png = await overlayPreview(planOverlay(settings.overlays[0]), width, height, controller.signal);
+          res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
+          res.end(png);
+        } finally { previewsRunning--; }
+        return;
+      }
       if (pathname === '/api/projects' && req.method === 'GET') {
         const projects = [];
         for (const id of await readdir(dataDir)) if (uuid.test(id)) {
@@ -231,7 +248,9 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
           }
         }
       }
-      const staticFiles = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'] };
+      const staticFiles = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
+        ...Object.fromEntries(Object.values(fonts).map(({ file }) => ['/fonts/' + file, ['../fonts/' + file, 'font/ttf']])),
+        '/overlay-designer.js': ['overlay-designer.js', 'text/javascript'], '/overlay-design.mjs': ['../lib/overlay-design.mjs', 'text/javascript'] };
       if (['GET', 'HEAD'].includes(req.method) && staticFiles[pathname]) {
         const [name, type] = staticFiles[pathname]; await serveFile(req, res, join(root, 'editor', 'public', name), type); return;
       }
