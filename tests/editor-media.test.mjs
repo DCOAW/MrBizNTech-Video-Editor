@@ -15,7 +15,7 @@ test('real upload → mixed-aspect silent/audio clips → crossfade → voice/mu
   const red = join(dir, 'red.mp4'), blue = join(dir, 'blue.mp4'), voice = join(dir, 'voice.wav'), music = join(dir, 'music.wav');
   await make(['-f', 'lavfi', '-i', 'color=c=red:s=320x180:r=30:d=2', '-f', 'lavfi', '-i', 'sine=frequency=330:duration=2', '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest'], red);
   await make(['-f', 'lavfi', '-i', 'color=c=blue:s=180x320:r=24:d=2', '-c:v', 'libx264', '-threads', '1', '-pix_fmt', 'yuv420p'], blue);
-  await make(['-f', 'lavfi', '-i', 'sine=frequency=880:duration=2.8'], voice);
+  await make(['-f', 'lavfi', '-i', 'sine=frequency=880:duration=1.4'], voice);
   await make(['-f', 'lavfi', '-i', 'sine=frequency=220:duration=1'], music);
   const app = await createEditorApp({ dataDir: join(dir, 'store') });
   await new Promise(resolve => app.server.listen(0, '127.0.0.1', resolve));
@@ -26,17 +26,19 @@ test('real upload → mixed-aspect silent/audio clips → crossfade → voice/mu
     const result = await r.json(); assert.ok(r.ok, JSON.stringify(result)); return result;
   }
   let p = await request('/api/projects', 'POST', { name: 'Actual media test' });
-  for (const [role, file] of [['video', red], ['video', blue], ['voiceover', voice], ['music', music]]) {
+  for (const [role, file] of [['video', red], ['video', blue], ['voiceover', voice], ['voiceover', voice], ['music', music], ['music', music]]) {
     const r = await fetch(base + `/api/projects/${p.id}/assets?${new URLSearchParams({ role, name: role === 'video' ? `clip's ${role} ${file.endsWith('red.mp4') ? '一' : '二'}.mp4` : `${role}.wav` })}`, { method: 'POST', headers: { 'x-editor-token': token }, body: await readFile(file) });
     const result = await r.json(); assert.equal(r.status, 201, JSON.stringify(result)); p = result;
   }
   const filters = await run('ffmpeg', ['-hide_banner', '-filters']);
+  const canOverlay = /\bdrawtext\b/.test(filters);
   const canCaption = /\bsubtitles\b/.test(filters);
   if (canCaption) {
     const r = await fetch(base + `/api/projects/${p.id}/assets?role=captions&name=captions.srt`, { method: 'POST', headers: { 'x-editor-token': token }, body: '1\n00:00:00,000 --> 00:00:01,000\nA real render.\n' });
     assert.equal(r.status, 201); p = await r.json();
   }
-  p.settings = { ...p.settings, transition: 'fade', transitionSeconds: 0.4, aspect: 'landscape', originalVolume: 0.3, musicVolume: 0.15, voiceStart: 0.2 };
+  p.settings = { ...p.settings, transition: 'fade', transitionSeconds: 0.4, aspect: 'landscape', originalVolume: 0.3, musicVolume: 0.15, voiceStart: 0.2,
+    overlays: canOverlay ? [{ text: '100%: [Test]', start: 0.5, end: 1 }] : [] };
   await request(`/api/projects/${p.id}`, 'PATCH', { settings: p.settings });
   const submitted = await request(`/api/projects/${p.id}/jobs`, 'POST'); const jobId = submitted.jobs[0].id;
   // A later change must not alter the render snapshot already in flight.
@@ -49,12 +51,20 @@ test('real upload → mixed-aspect silent/audio clips → crossfade → voice/mu
   }
   assert.equal(job.status, 'completed', job.error);
   assert.equal(job.plan.settings.musicVolume, 0.15); assert.equal(job.plan.segments.length, 2);
+  assert.equal(job.plan.voiceAssetIds.length, 2); assert.equal(job.plan.musicAssetIds.length, 2);
   assert.equal(job.output.width, 960); assert.equal(job.output.height, 540); assert.ok(Math.abs(job.output.duration - 3.6) < 0.15);
   const output = join(dir, 'store', p.id, 'jobs', jobId, 'draft.mp4');
   const meta = await probe(output); assert.ok(meta.hasVideo && meta.hasAudio);
   function pixel(seconds) {
     const r = spawnSync('ffmpeg', ['-v', 'error', '-ss', String(seconds), '-i', output, '-vf', 'scale=1:1', '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']);
     assert.equal(r.status, 0, r.stderr.toString()); return [...r.stdout.slice(0, 3)];
+  }
+  if (canOverlay) {
+    const region = seconds => run('ffmpeg', ['-v', 'error', '-ss', String(seconds), '-i', output, '-vf',
+      'crop=320:60:320:64,scale=1:1', '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']);
+    const [before, visible, after] = await Promise.all([0.2, 0.7, 1.2].map(region));
+    assert.equal(before, after, 'Overlay is absent before and after its window.');
+    assert.notEqual(visible, before, 'Overlay changes pixels during its window.');
   }
   const first = pixel(0.3), last = pixel(3.3);
   assert.ok(first[0] > first[2] + 30, `First clip was not red: ${first}`);
@@ -69,10 +79,11 @@ test('real upload → mixed-aspect silent/audio clips → crossfade → voice/mu
     return Math.hypot(real, imaginary) / (last - first);
   }
   assert.ok(toneEnergy(0.5, 0.8, 880) > toneEnergy(3.2, 3.5, 880) * 5, 'Voiceover should be audible during its scheduled window and end before the video.');
+  assert.ok(toneEnergy(2, 2.4, 880) > toneEnergy(3.2, 3.5, 880) * 5, 'The second narration file plays after the first.');
   const partial = await fetch(base + `/api/projects/${p.id}/jobs/${jobId}/video`, { headers: { Range: 'bytes=0-31' } });
   assert.equal(partial.status, 206); assert.equal((await partial.arrayBuffer()).byteLength, 32);
   const original = await readFile(red); const stored = await readFile(join(dir, 'store', p.id, 'media', p.assets[0].storageName)); assert.deepEqual(stored, original);
-  await request(`/api/projects/${p.id}`, 'PATCH', { settings: { ...p.settings, transition: 'cut', voiceAssetId: null, musicAssetId: null, captionsAssetId: null } });
+  await request(`/api/projects/${p.id}`, 'PATCH', { settings: { ...p.settings, transition: 'cut', voiceAssetId: null, musicAssetId: null, voiceSequence: [], musicSequence: [], captionsAssetId: null } });
   const second = await request(`/api/projects/${p.id}/jobs`, 'POST'); const secondId = second.jobs.at(-1).id;
   for (let attempt = 0; attempt < 200; attempt++) {
     const current = await request(`/api/projects/${p.id}`); job = current.jobs.find(j => j.id === secondId);

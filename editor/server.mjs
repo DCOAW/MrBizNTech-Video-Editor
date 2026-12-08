@@ -8,7 +8,7 @@ import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { buildPlan, defaults, validateSettings } from './lib/plan.mjs';
+import { audioIds, buildPlan, defaults, sortSceneClips, validateSettings } from './lib/plan.mjs';
 import { checkTools, probe, renderProject, run } from './lib/media.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -182,7 +182,15 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
               if (role === 'video' && p.clips.length >= 40) throw new Error('This draft already has 40 clips. Start another project or remove a clip from the sequence.');
               p.assets.push({ id: assetId, name, role, storageName, bytes, createdAt: new Date().toISOString(), ...meta });
               if (role === 'video') p.clips.push({ assetId, inSeconds: 0, outSeconds: meta.duration });
-              else p.settings[`${role === 'voiceover' ? 'voice' : role}AssetId`] = assetId;
+              else if (role === 'captions') p.settings.captionsAssetId = assetId;
+              else {
+                const kind = role === 'voiceover' ? 'voice' : 'music';
+                const ids = audioIds(p.settings, kind);
+                if (ids.length >= 40) throw new Error('This audio sequence already has 40 files.');
+                p.settings[kind + 'Sequence'] = [...ids, assetId];
+                p.settings[kind + 'AssetId'] = ids[0] ?? assetId;
+              }
+              if (role === 'video') p.clips = sortSceneClips(p.clips, p.assets);
             }); json(res, 201, publicProject(project)); return;
           } catch (error) { await rm(temp, { force: true }); await rm(file, { force: true }); await rm(join(location(id), 'thumbs', assetId + '.jpg'), { force: true }); throw error; }
         }
