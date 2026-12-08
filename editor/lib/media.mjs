@@ -126,20 +126,12 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     if (!/\bdrawtext\b/.test(filters)) throw new Error('Text overlays need FFmpeg with drawtext. On Mac install ffmpeg-full and put its bin folder first on PATH.');
     for (const [i, item] of plan.overlays.entries()) {
       const file = `overlay-${i}.txt`;
-      const wrap = 24;
-      const lines = [];
-      let line = '';
-      for (const word of item.text.split(/ +/)) {
-        if (line && [...line + ' ' + word].length > wrap) { lines.push(line); line = ''; }
-        const chars = [...word];
-        while (chars.length > wrap) lines.push(chars.splice(0, wrap).join(''));
-        line = [line, chars.join('')].filter(Boolean).join(' ');
-      }
-      if (line) lines.push(line);
-      await writeFile(join(dir, file), lines.join('\n'));
+      await writeFile(join(dir, file), item.lines.join('\n'));
       const headline = item.style === 'Headline';
-      const fontSize = Math.round(Math.min(plan.width * (headline ? 0.035 : 0.029), plan.height * 0.068));
-      videoFilters.push(`drawtext=textfile=${file}:expansion=none:font='${item.font.replaceAll(':', '\\:')}':fontsize=${fontSize}:fontcolor=${headline ? '0xcbf582' : 'white'}:box=1:boxcolor=0x101713@0.90:boxborderw=${Math.ceil(fontSize / 2)}:x=(w-tw)/2:y=h*0.13:enable='gte(t,${sec(item.start)})*lt(t,${sec(item.end)})'`);
+      const longestLine = Math.max(...item.lines.map(line => [...line].length));
+      const preferredSize = Math.round(Math.min(plan.width * (headline ? 0.035 : 0.029), plan.height * 0.068));
+      const fontSize = Math.min(preferredSize, Math.floor(plan.width * 0.85 / (1.1 * longestLine)));
+      videoFilters.push(`drawtext=textfile=${file}:expansion=none:font='${item.font.replaceAll(':', '\\:')}':fontsize=${fontSize}:line_spacing=${Math.round(fontSize * 0.22)}:fontcolor=${headline ? '0xcbf582' : 'white'}:box=1:boxcolor=0x101713@0.90:boxborderw=${Math.ceil(fontSize / 2)}:x=(w-tw)/2:y=h*0.13:enable='gte(t,${sec(item.start)})*lt(t,${sec(item.end)})'`);
     }
   }
   if (videoFilters.length) args.push('-vf', videoFilters.join(','), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-threads', '2');

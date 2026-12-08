@@ -168,6 +168,10 @@ The music sequence loops as a whole if the video runs longer than the music.
 
 Under **Edit → Text overlays**, add your text and enter start and end times in
 seconds on the finished timeline. Segments can touch but cannot overlap.
+Press Return to choose where the lines break. Each overlay supports up to
+three lines and 140 characters total, including line breaks. If you type a
+single long line, the editor wraps it automatically. Preview the edit plan
+to see the line breaks that will appear in the MP4.
 Short text uses a bold sans-serif headline with a lime accent. Longer text uses
 a white serif style. The edit plan shows the chosen style before rendering.
 Overlays are burned into the MP4 and can coexist with supplied captions.

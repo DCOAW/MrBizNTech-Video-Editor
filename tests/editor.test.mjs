@@ -36,6 +36,31 @@ test('join plan preserves source ranges/order and accounts for transition overla
   assert.equal(p.clips[0].outSeconds, 4);
 });
 
+test('overlays preserve chosen lines and keep automatic wrapping within three lines', () => {
+  const p = fixture();
+  const planOverlay = text => {
+    p.settings.overlays = [{ text, start: 0.5, end: 2 }];
+    return buildPlan(p).overlays[0];
+  };
+  for (const text of ['One', 'One\nTwo', 'One\n\nThree', 'A longer first line that stays together\nTwo\nThree']) {
+    const overlay = planOverlay(text);
+    assert.deepEqual(overlay.lines, text.split('\n'));
+    assert.equal(overlay.text, text);
+  }
+  assert.deepEqual(planOverlay('One\r\nTwo\rThree').lines, ['One', 'Two', 'Three']);
+  assert.equal(planOverlay('One\nTwo').style, 'Headline');
+  assert.equal(planOverlay('A longer first line that stays together\nTwo').style, 'Editorial note');
+  const long = 'W'.repeat(140);
+  const wrapped = planOverlay(long).lines;
+  assert.equal(wrapped.length, 3);
+  assert.equal(wrapped.join(''), long);
+  const words = 'Build a story with the community every day';
+  assert.equal(planOverlay(words).lines.join(' '), words);
+  for (const text of ['1\n2\n3\n4', '1\n2\n3\n', '1\0x', '1\tx', ' \n ', long + 'W']) {
+    assert.throws(() => planOverlay(text), /1–3 lines/);
+  }
+});
+
 test('voiceover fit retains narration across many fractional clip lengths', () => {
   const p = fixture(Array.from({ length: 35 }, () => 3.137));
   const voice = { id: randomUUID(), role: 'voiceover', duration: 45.127 };

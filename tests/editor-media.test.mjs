@@ -38,7 +38,7 @@ test('real upload → mixed-aspect silent/audio clips → crossfade → voice/mu
     assert.equal(r.status, 201); p = await r.json();
   }
   p.settings = { ...p.settings, transition: 'fade', transitionSeconds: 0.4, aspect: 'landscape', originalVolume: 0.3, musicVolume: 0.15, voiceStart: 0.2,
-    overlays: canOverlay ? [{ text: '100%: [Test]', start: 0.5, end: 1 }] : [] };
+    overlays: canOverlay ? [{ text: '100%: [TEST]\nSECOND\nTHIRD', start: 0.5, end: 1 }] : [] };
   await request(`/api/projects/${p.id}`, 'PATCH', { settings: p.settings });
   const submitted = await request(`/api/projects/${p.id}/jobs`, 'POST'); const jobId = submitted.jobs[0].id;
   // A later change must not alter the render snapshot already in flight.
@@ -65,6 +65,22 @@ test('real upload → mixed-aspect silent/audio clips → crossfade → voice/mu
     const [before, visible, after] = await Promise.all([0.2, 0.7, 1.2].map(region));
     assert.equal(before, after, 'Overlay is absent before and after its window.');
     assert.notEqual(visible, before, 'Overlay changes pixels during its window.');
+    // Count distinct rows of lime headline lettering above the SRT caption.
+    const frame = spawnSync('ffmpeg', ['-v', 'error', '-ss', '0.7', '-i', output,
+      '-vf', 'crop=640:210:160:30', '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1']);
+    assert.equal(frame.status, 0, frame.stderr.toString());
+    let bands = 0, previous = false;
+    for (let y = 0; y < 210; y++) {
+      let bright = 0;
+      for (let x = 0; x < 640; x++) {
+        const i = (y * 640 + x) * 3;
+        if (frame.stdout[i + 1] > 170 && frame.stdout[i + 1] > frame.stdout[i + 2] + 40) bright++;
+      }
+      const lettering = bright >= 3;
+      if (lettering && !previous) bands++;
+      previous = lettering;
+    }
+    assert.equal(bands, 3, 'The encoded frame contains three distinct lines of text.');
   }
   const first = pixel(0.3), last = pixel(3.3);
   assert.ok(first[0] > first[2] + 30, `First clip was not red: ${first}`);
