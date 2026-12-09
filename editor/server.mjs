@@ -121,17 +121,18 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
       }
       if (req.method === 'GET' && pathname === '/api/status') { json(res, 200, { token, tools, maxUploadBytes: maxUploadGB * 1024 ** 3 }); return; }
       if (pathname === '/api/overlay-preview' && req.method === 'POST') {
-        const { text, design, aspect, quality } = await body(req);
-        const settings = validateSettings({ aspect, quality, overlays: [{ text, design, start: 0, end: 1 }] });
+        const { text, design, aspect, quality, duration = 1, animate = false } = await body(req);
+        if (typeof animate !== 'boolean') throw new Error('Invalid motion preview option.');
+        const settings = validateSettings({ aspect, quality, overlays: [{ text, design, start: 0, end: duration }] });
         if (previewsRunning >= 4) { json(res, 429, { error: 'Preview is busy. Try again in a moment.' }); return; }
         const controller = new AbortController();
         res.once('close', () => controller.abort());
         previewsRunning++;
         try {
           const [width, height] = outputDimensions(settings);
-          const png = await overlayPreview(planOverlay(settings.overlays[0]), width, height, controller.signal);
-          res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' });
-          res.end(png);
+          const preview = await overlayPreview(planOverlay(settings.overlays[0]), width, height, controller.signal, animate);
+          res.writeHead(200, { 'Content-Type': animate ? 'video/mp4' : 'image/png', 'Cache-Control': 'no-store' });
+          res.end(preview);
         } finally { previewsRunning--; }
         return;
       }

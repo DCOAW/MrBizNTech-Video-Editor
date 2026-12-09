@@ -36,3 +36,14 @@ textarea[data-overlay="text"] { min-height: 0; }
 .style-preview img { width: 100%; display: block; border-radius: 7px; }
 .style-preview img[hidden] { display: none; }
 .preview-status { font-size: 12px; color: var(--muted); padding: 8px 0; overflow-wrap: anywhere; }
+
+@font-face { font-family: ArchivoBlack; src: url('/fonts/ArchivoBlack-Regular.ttf') format('truetype'); font-display: swap; }
+@font-face { font-family: DMSerifDisplay; src: url('/fonts/DMSerifDisplay-Regular.ttf') format('truetype'); font-display: swap; }
+@font-face { font-family: BarlowCondensed; src: url('/fonts/BarlowCondensed-Bold.ttf') format('truetype'); font-weight: 700; font-display: swap; }
+@font-face { font-family: SpaceMono; src: url('/fonts/SpaceMono-Bold.ttf') format('truetype'); font-weight: 700; font-display: swap; }
+.template-hook .template-example { background: #101713; color: #ffdd70; font-family: ArchivoBlack,sans-serif; text-align: center; }
+.template-softquote .template-example { background: #f8edd7; color: #251e18; font-family: DMSerifDisplay,serif; }
+.template-lift .template-example { background: #101713; color: white; font: 700 14px/1.15 BarlowCondensed,sans-serif; text-align: center; }
+.template-signal .template-example { background: #122638; color: #9ff8db; font-family: SpaceMono,monospace; font-weight: 700; text-align: right; }
+.style-preview video { width: 100%; border-radius: 7px; }
+.motion-play { margin-top: 8px; }
