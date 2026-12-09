@@ -172,8 +172,25 @@ Press Return to choose where the lines break. Each overlay supports up to
 three lines and 140 characters total, including line breaks. If you type a
 single long line, the editor wraps it automatically. Preview the edit plan
 to see the line breaks that will appear in the MP4.
-Open **Style overlay** to compare **Headline**, **Interview quote** and **Tech note**
-with your own text. **Automatic** keeps the original short-headline/long-note behavior.
+Open **Style overlay** to compare eight choices with your own text. **Automatic**,
+**Headline**, **Interview quote** and **Tech note** hold still. The four motion templates
+pair a Google Font with an entrance and exit:
+
+| Template | Font | Motion |
+| --- | --- | --- |
+| Hook slide | Archivo Black | Slides in from the left and out to the right |
+| Soft quote | DM Serif Display | Fades in and out in place |
+| Caption lift | Barlow Condensed Bold | Rises into position and lifts away |
+| Signal card | Space Mono Bold | Arrives from the upper right and leaves toward the lower left |
+
+All four Google Fonts are included in the offline font picker. Under **Background
+padding**, choose **Tight around each line** for a small inset or **No padding** for a
+box flush with the text bounds. **Use template** keeps the original style on saved
+projects and applies tight boxes to the new motion templates.
+
+Select **Preview animation** to play a sample with the actual text. The preview
+shortens holds longer than 2.4 seconds. The export uses your full segment, and
+both use shorter transitions for very brief overlays.
 Selecting a template resets that overlay's overrides. Choose left, center or right
 alignment, a bundled font, a font size from 12–160 px at Full HD, and a charcoal,
 warm paper, midnight blue, transparent or custom-color background. Text on

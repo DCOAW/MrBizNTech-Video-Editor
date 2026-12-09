@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createEditorApp } from '../editor/server.mjs';
-import { probe, run } from '../editor/lib/media.mjs';
+import { overlayPreview, probe, renderProject, run } from '../editor/lib/media.mjs';
+
+import { buildPlan } from '../editor/lib/plan.mjs';
 
 const hasTools = ['ffmpeg', 'ffprobe'].every(command => spawnSync(command, ['-version'], { stdio: 'ignore' }).status === 0);
 
@@ -157,4 +159,73 @@ test('real upload → mixed-aspect silent/audio clips → crossfade → voice/mu
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   assert.equal(job.status, 'cancelled');
+});
+
+test('motion exports and preview clips share their entrance, hold and exit frames', { skip: !hasTools, timeout: 120000 }, async t => {
+  if (!/\bdrawtext\b/.test(await run('ffmpeg', ['-hide_banner', '-filters']))) return t.skip('drawtext unavailable');
+  const dir = await mkdtemp(join(tmpdir(), 'motion-frames-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, 'media'));
+  await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=0x596468:s=320x180:r=30:d=5.2',
+    '-c:v', 'libx264', '-threads', '1', join(dir, 'media', 'source.mp4')]);
+  const project = {
+    clips: [{ assetId: 'clip', inSeconds: 0, outSeconds: 5.2 }],
+    assets: [{ id: 'clip', role: 'video', storageName: 'source.mp4', duration: 5.2 }],
+    settings: { aspect: 'landscape', overlays: ['hook', 'softquote', 'lift', 'signal'].map((template, index) => ({
+      text: 'ON CAMERA\nLIVE', start: 0.2 + index * 1.2, end: 1.4 + index * 1.2, design: { template },
+    })) },
+  };
+  const plan = buildPlan(project);
+  await renderProject({ project, plan, projectDir: dir, jobId: 'qa', onUpdate() {} });
+  const output = join(dir, 'jobs', 'qa', 'draft.mp4');
+  function pixels(file, time, crop) {
+    const args = ['-v', 'error', '-ss', time.toFixed(4), '-i', file];
+    if (crop) args.push('-vf', crop);
+    const frame = spawnSync('ffmpeg', [...args, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', 'pipe:1'],
+      { maxBuffer: 4_000_000 });
+    assert.equal(frame.status, 0, frame.stderr.toString());
+    return frame.stdout;
+  }
+  for (const item of plan.overlays) {
+    const file = join(dir, item.design.template + '.mp4');
+    await writeFile(file, await overlayPreview(item, plan.width, plan.height, undefined, true));
+    const preview = await probe(file);
+    assert.ok(Math.abs(preview.duration - 1.2) < 0.04);
+    const crop = `crop=960:${preview.height}:0:20`;
+    const blank = pixels(output, 0, crop);
+    const amounts = [];
+    for (const offset of [0, 0.1666, 0.6, 1.0333]) {
+      const actual = pixels(output, item.start + offset, crop);
+      const sample = pixels(file, offset);
+      assert.equal(sample.length, actual.length);
+      let actualChange = 0, previewDifference = 0;
+      for (let i = 0; i < actual.length; i++) {
+        actualChange += Math.abs(actual[i] - blank[i]);
+        previewDifference += Math.abs(actual[i] - sample[i]);
+      }
+      amounts.push(actualChange / actual.length);
+      assert.ok(previewDifference / actual.length < 2, `${item.style} preview/export at ${offset}s`);
+    }
+    const [start, entrance, hold, exit] = amounts;
+    assert.ok(start < 0.5 && entrance > 0.1 && exit > 0.1 && hold > entrance * 1.2 && hold > exit * 1.2,
+      `${item.style} should enter, hold and leave: ${amounts}`);
+  }
+
+  // Compare actual resting-frame ink for the same short wording and background.
+  const widths = [];
+  for (const padding of [undefined, 'tight', 'none']) {
+    project.settings.overlays = [{ text: 'LIVE', start: 0, end: 1, design: { template: 'headline', padding } }];
+    const item = buildPlan(project).overlays[0];
+    const file = join(dir, 'fit.png');
+    await writeFile(file, await overlayPreview(item, 960, 540));
+    const frame = pixels(file, 0);
+    let left = 960, right = -1;
+    for (let i = 0; i < frame.length; i += 3) {
+      if (Math.abs(frame[i] - frame[0]) < 30) continue;
+      const x = (i / 3) % 960;
+      left = Math.min(left, x); right = Math.max(right, x);
+    }
+    widths.push(right - left + 1);
+  }
+  assert.ok(widths[0] > 800 && widths[1] < 160 && widths[1] > widths[2], `Background widths: ${widths}`);
 });

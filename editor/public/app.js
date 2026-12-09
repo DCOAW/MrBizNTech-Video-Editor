@@ -102,10 +102,10 @@ function renderSound() {
     <div class="panel sound-settings"><div>${range('originalVolume', 'Original clip sound')}<p class="field-hint">Use 0% to mute camera audio.</p></div><div>${range('voiceVolume', 'Voiceover level')}<label class="field">Voiceover starts at / seconds<input type="number" min="0" max="3600" step="0.1" value="${s.voiceStart}" data-setting="voiceStart"></label></div><div>${range('musicVolume', 'Music level')}<label class="check-label"><input type="checkbox" data-setting="duckMusic" ${s.duckMusic ? 'checked' : ''}>Lower music under voice and original sound</label></div></div>
     <div class="panel caption-card"><div><h3>Have a caption file?</h3><p>Optional SRT subtitles must already match the finished edit’s timing. Automatic transcription is a later step.</p>${trackOptions('captions', 'captionsAssetId')}</div><button class="secondary" data-action="browse" data-role="captions">Upload SRT ＋</button><input class="file-input" id="captions-files" type="file" data-role="captions" accept=".srt" aria-label="Upload SRT captions"></div>${footer('You can add or replace tracks later. Existing drafts keep their original mix.', 'Shape the edit', 2)}`;
 }
-function updateStylePreview() {
+function updateStylePreview(animate = false) {
   const panel = document.querySelector('.overlay-designer[open]');
   const settings = state.project.settings;
-  refreshStylePreview(panel, panel && settings.overlays[Number(panel.dataset.index)], settings, state.token);
+  refreshStylePreview(panel, panel && settings.overlays[Number(panel.dataset.index)], settings, state.token, animate);
 }
 function renderEdit() {
   const s = state.project.settings;
@@ -246,6 +246,7 @@ $('#main').addEventListener('click', async e => {
       if (action === 'add-overlay') document.querySelectorAll('[data-overlay="text"]')[overlays.length - 1]?.focus();
       return;
     }
+    if (action === 'motion-preview') { updateStylePreview(true); return; }
     if (action === 'plan') { await previewPlan(); return; }
     if (action === 'render') { await generate(); return; }
     if (action === 'version') { state.jobId = button.dataset.id; renderReview(true); return; }
@@ -281,7 +282,7 @@ $('#main').addEventListener('input', e => {
   if (overlayField && !state.busy) {
     const overlay = state.project.settings.overlays[Number(e.target.dataset.index)];
     overlay[overlayField] = overlayField === 'text' ? e.target.value : Number(e.target.value);
-    if (overlayField === 'text' && Number(e.target.dataset.index) === designerIndex) updateStylePreview();
+    if (Number(e.target.dataset.index) === designerIndex) updateStylePreview();
     changed();
     return;
   }

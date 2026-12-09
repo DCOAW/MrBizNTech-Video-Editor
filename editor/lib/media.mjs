@@ -48,7 +48,18 @@ export async function checkTools() {
 const ff = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-filter_complex_threads', '1'];
 const sec = value => Number(value.toFixed(6)).toString();
 
-async function overlayFilters(item, { width, height }, dir, index) {
+// Both the text and its fitted box use drawtext's coordinates and alpha.
+function motionExpressions(item, width, height) {
+  const { seconds, enter, exit } = item.appearance.motion;
+  const duration = item.end - item.start;
+  const ramp = Math.min(seconds, duration / 3);
+  const into = `clip((${sec(item.start + ramp)}-t)/${sec(ramp)},0,1)`;
+  const out = `clip((t-${sec(item.end - ramp)})/${sec(ramp)},0,1)`;
+  const offset = (axis, extent) => `+(${Math.round(enter[axis] * extent)})*${into}^2+(${Math.round(exit[axis] * extent)})*${out}^2`;
+  return { x: offset(0, width), y: offset(1, height), alpha: `:alpha='(1-${into})*(1-${out})'` };
+}
+
+async function overlayFilters(item, { width, height }, dir, index, animate = false) {
   const { appearance, lines } = item;
   // Printable ASCII advances are rounded up from the bundled TTF metrics,
   // in hundredths of an em. Reserve a full wide glyph for other characters.
@@ -70,11 +81,14 @@ async function overlayFilters(item, { width, height }, dir, index) {
   const font = fonts[appearance.font].file;
   // Relative, controlled names also work when the project path contains filter punctuation.
   await copyFile(fileURLToPath(new URL('../fonts/' + font, import.meta.url)), join(dir, font));
-  const pad = Math.ceil(fontSize * 0.45), margin = Math.ceil(width * 0.05);
+  const fitted = Boolean(appearance.padding);
+  const pad = appearance.padding === 'none' ? 0 : Math.ceil(fontSize * (fitted ? 0.10 : 0.45));
+  const margin = Math.ceil(width * 0.05);
+  const motion = animate && appearance.motion ? motionExpressions(item, width, height) : { x: '', y: '', alpha: '' };
   const top = Math.round(height * 0.13), leading = Math.ceil(fontSize * 1.28);
   const fill = appearance.fill;
   const filters = [];
-  if (fill) {
+  if (fill && !fitted) {
     filters.push(`drawbox=x=${margin}:y=${top - pad}:w=${width - 2 * margin}:h=${leading * lines.length + 2 * pad}:color=${fill}:t=fill`);
   }
   const inset = margin + pad;
@@ -85,23 +99,29 @@ async function overlayFilters(item, { width, height }, dir, index) {
     await writeFile(join(dir, file), text);
     const baseline = top + fontSize + row * leading;
     const outline = fill ? '' : `:borderw=${Math.max(1, Math.round(fontSize / 24))}:bordercolor=black@0.8`;
-    filters.push(`drawtext=textfile=${file}:expansion=none:fontfile=${font}:fontsize=${fontSize}:fontcolor=${appearance.color}${outline}:x=${x}:y=${baseline}-ascent`);
+    const box = fitted && fill ? `:box=1:boxcolor=${fill}:boxborderw=${pad}` : '';
+    filters.push(`drawtext=textfile=${file}:expansion=none:fontfile=${font}:fontsize=${fontSize}:fontcolor=${appearance.color}${outline}${box}${motion.alpha}:x='${x}${motion.x}':y='${baseline}-ascent${motion.y}'`);
   }
   return filters;
 }
 
-// Produce a single frame using the export filters. Crop the title area for a readable browser preview.
-export async function overlayPreview(item, width, height, signal) {
+// Render a resting frame or a short motion sample with the export filters on a neutral backdrop.
+export async function overlayPreview(item, width, height, signal, animate = false) {
   const dir = await mkdtemp(join(tmpdir(), 'overlay-preview-'));
   try {
-    const filters = await overlayFilters(item, { width, height }, dir, 0);
+    // Long previews shorten the hold while retaining the original entrance and exit speeds.
+    const duration = Math.min(2.4, item.end - item.start);
+    const sample = { ...item, start: 0, end: duration };
+    const filters = await overlayFilters(sample, { width, height }, dir, 0, animate);
     const top = Math.max(0, Math.floor(height * 0.13 - Math.min(width, height) * 0.09));
     const cropHeight = Math.min(height - top, Math.ceil(Math.max(width * 0.20,
       Math.min(width, height) * (0.22 + item.lines.length * (item.appearance.size ?? 72) * 1.28 / 1080))));
-    filters.push(`crop=iw:${cropHeight}:0:${top}`, `scale=${Math.min(960, width)}:-1`);
-    await run('ffmpeg', [...ff, '-f', 'lavfi', '-i', `color=c=0x596468:s=${width}x${height}`,
-      '-vf', filters.join(','), '-frames:v', '1', '-threads', '1', 'preview.png'], { cwd: dir, signal, timeout: 10000 });
-    return await readFile(join(dir, 'preview.png'));
+    filters.push(`crop=iw:${cropHeight}:0:${top}`, `scale=${Math.min(960, width)}:${animate ? -2 : -1}`);
+    const file = animate ? 'preview.mp4' : 'preview.png';
+    const output = animate ? ['-t', sec(duration), '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p'] : ['-frames:v', '1'];
+    await run('ffmpeg', [...ff, '-f', 'lavfi', '-i', `color=c=0x596468:s=${width}x${height}:r=30`,
+      '-vf', filters.join(','), ...output, '-threads', '1', file], { cwd: dir, signal, timeout: 20000 });
+    return await readFile(join(dir, file));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -180,6 +200,9 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
   filters.push(`[${mix}]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,atrim=duration=${d}[out]`);
   args.push('-filter_complex', filters.join(';'), '-map', '0:v:0', '-map', '[out]');
   const videoFilters = [];
+  // Joined MP4s can begin a fraction of a frame after zero due to AAC priming.
+  // The motion clock and the browser preview both start at frame zero.
+  if (plan.overlays?.some(item => item.appearance.motion)) videoFilters.push('setpts=PTS-STARTPTS');
   if (plan.captionsAssetId) {
     await copyFile(source(plan.captionsAssetId), join(dir, 'captions.srt'));
     videoFilters.push('subtitles=captions.srt');
@@ -188,7 +211,7 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     const filters = await run('ffmpeg', ['-hide_banner', '-filters'], { signal });
     if (!/\bdrawtext\b/.test(filters)) throw new Error('Text overlays need FFmpeg with drawtext. On Mac install ffmpeg-full and put its bin folder first on PATH.');
     for (const [i, item] of plan.overlays.entries()) {
-      const itemFilters = await overlayFilters(item, plan, dir, i);
+      const itemFilters = await overlayFilters(item, plan, dir, i, true);
       const window = `:enable='gte(t,${sec(item.start)})*lt(t,${sec(item.end)})'`;
       videoFilters.push(...itemFilters.map(filter => filter + window));
     }

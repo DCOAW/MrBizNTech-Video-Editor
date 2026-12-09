@@ -62,14 +62,19 @@ try {
   await overlay.fill(overlayText);
   const panel = page.locator('.overlay-designer[open]');
   const canDraw = /\bdrawtext\b/.test(await run('ffmpeg', ['-hide_banner', '-filters']));
-  assert.deepEqual(await panel.locator('.template-example').allTextContents(), Array(4).fill(overlayText));
-  await panel.getByRole('button', { name: 'Interview quote template' }).click();
-  await panel.getByLabel('Font', { exact: true }).selectOption('mono');
+  assert.deepEqual(await panel.locator('.template-example').allTextContents(), Array(8).fill(overlayText));
+  await panel.getByRole('button', { name: 'Signal card template' }).click();
+  await panel.getByLabel('Font', { exact: true }).selectOption('barlow');
+  await panel.getByLabel('Background padding').selectOption('none');
   await panel.getByLabel('Font size (Full HD px)').fill('76');
   await panel.getByLabel('Text alignment').selectOption('right');
   await panel.getByLabel('Text background').selectOption('custom');
   await panel.getByLabel('Background color').fill('#132d42');
-  if (canDraw) await page.waitForFunction(() => document.querySelector('.style-preview img')?.naturalWidth > 0);
+  if (canDraw) {
+    await panel.getByRole('button', { name: 'Preview animation' }).click();
+    await page.waitForFunction(() => document.querySelector('.style-preview video')?.currentTime > 0);
+  }
+
 
   await page.getByRole('button', { name: 'Preview edit plan' }).click();
   await page.getByText('Original clip audio muted', { exact: true }).waitFor();
@@ -80,9 +85,10 @@ try {
   assert.equal(await panel.getByLabel('Text alignment').inputValue(), 'right');
   assert.equal(await panel.getByLabel('Text background').inputValue(), 'custom');
   assert.equal(await panel.getByLabel('Background color').inputValue(), '#132d42');
-  assert.equal(await panel.getByLabel('Font', { exact: true }).inputValue(), 'mono');
+  assert.equal(await panel.getByLabel('Font', { exact: true }).inputValue(), 'barlow');
+  assert.equal(await panel.getByLabel('Background padding').inputValue(), 'none');
   assert.equal(await panel.getByLabel('Font size (Full HD px)').inputValue(), '76');
-  assert.equal(await panel.getByRole('button', { name: 'Interview quote template' }).getAttribute('aria-pressed'), 'true');
+  assert.equal(await panel.getByRole('button', { name: 'Signal card template' }).getAttribute('aria-pressed'), 'true');
   await page.getByRole('button', { name: 'Preview edit plan' }).click();
   await page.locator('.overlay-lines').waitFor();
   if (canDraw) await page.waitForFunction(() => document.querySelector('.style-preview img')?.naturalWidth > 0);

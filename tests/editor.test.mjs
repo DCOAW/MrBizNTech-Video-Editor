@@ -151,7 +151,7 @@ test('overlay designs are validated per segment and saved projects retain automa
   project.settings.overlays[1].design = { background: 'custom', tint: '#ffffaa' };
   assert.equal(buildPlan(project).overlays[1].appearance.color, 'black');
   for (const invalid of [{ template: 'missing' }, { font: ['sans'] }, { align: 'top' }, { size: 9 },
-    { size: 161 }, { size: '72' }, { background: '__proto__' }, { background: 'custom', tint: 'bad value' }]) {
+    { size: 161 }, { size: '72' }, { padding: 'arbitrary' }, { background: '__proto__' }, { background: 'custom', tint: 'bad value' }]) {
     project.settings.overlays[1].design = invalid;
     assert.throws(() => buildPlan(project), /Choose|size/);
   }
