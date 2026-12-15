@@ -1,0 +1,103 @@
+import { fonts } from './overlay-design.mjs';
+import { palette, positions, formats, styles, motions, easings, names, resolveBrand, compileScenes, newKit, newEpisode } from './series.mjs';
+import { buildPlan } from './plan.mjs';
+
+export function check(valid, message) { if (!valid) throw new Error(message); }
+const range = (n, lo, hi) => Number.isFinite(n) && n >= lo && n <= hi;
+const string = (s, max) => typeof s === 'string' && s.length <= max;
+const color = s => string(s, 7) && /^#[a-f0-9]{6}$/i.test(s);
+const font = s => string(s, 32) && Object.hasOwn(fonts, s);
+const array = (a, n) => Array.isArray(a) && a.length <= n;
+const plain = o => o && Object.getPrototypeOf(o) === Object.prototype;
+const ref = (assets, id, type) => assets.some(a => a.id === id && a.type === type);
+function validateTemplates(templates, partial) {
+  check(plain(templates) && (partial || Object.keys(names).every(k => Object.hasOwn(templates, k))), 'Incomplete motion template set.');
+  for (const [key, t] of Object.entries(templates)) {
+    check(Object.hasOwn(names, key) && plain(t) && typeof t.enabled === 'boolean' && string(t.text, 400) &&
+      range(t.start, 0, 7200) && range(t.duration, 0.1, 7200) && range(t.speed, 0, 5) &&
+      range(t.opacity, 0, 1) && range(t.size, 0.25, 2) && positions.includes(t.position) &&
+      (t.font === '' || font(t.font)) && (t.color === '' || color(t.color)) && (t.background === '' || color(t.background)) &&
+      (t.motion === '' || motions.includes(t.motion)) && easings.includes(t.easing) && plain(t.anchors) &&
+      Object.entries(t.anchors).every(([k, v]) => Object.hasOwn(formats, k) && positions.includes(v)),
+    'Check timing, position, colors and motion for ' + key + '.');
+  }
+}
+export function validateKit(k, assets) {
+  check(plain(k) && string(k.name, 100) && k.name.trim(), 'Give the brand kit a name.');
+  check(Object.keys(palette).every(key => color(k[key])), 'Choose six-digit hex colors.');
+  check([k.primary, k.secondary, k.caption].every(font), 'Choose bundled fonts.');
+  check([...positions, 'off'].includes(k.watermark) && range(k.markSize, 0.05, 0.4) && range(k.markOpacity, 0, 1), 'Invalid watermark.');
+  check(['cut','fade','dissolve','wipeleft','slideleft'].includes(k.transition) && range(k.transitionSeconds, 0.1, 2), 'Invalid transition.');
+  for (const type of ['logos', 'music', 'sounds']) {
+    check(array(k[type], 40) && k[type].every(id => ref(assets, id, type)), 'Missing local ' + type + ' reference. Import assets in this workspace first.');
+  }
+  validateTemplates(k.templates, false);
+  return Object.fromEntries(Object.keys(newKit()).map(key => [key, k[key]]));
+}
+
+export function validateEpisode(e, store) {
+  check(plain(e) && Number.isInteger(e.number) && range(e.number, 1, 9999) && string(e.title, 100) && e.title.trim(), 'Enter an episode number and title.');
+  const campaign = store.campaigns.find(c => c.id === e.campaignId);
+  const kit = store.kits.find(k => k.id === campaign?.kitId);
+  check(kit && string(e.style, 80) && Object.hasOwn(styles, e.style), 'Choose a campaign and editing style.');
+  for (const [key, value] of Object.entries(newEpisode(e.campaignId, 1))) {
+    if (typeof value === 'string') check(string(e[key], ['script','transcript'].includes(key) ? 200000 : 500), 'Check episode field ' + key);
+    if (typeof value === 'boolean') check(typeof e[key] === 'boolean', 'Invalid episode switch.');
+  }
+  check(plain(e.overrides) && Object.keys(e.overrides).every(k => Object.hasOwn(newKit(), k) && !['templates','name'].includes(k)), 'Invalid brand override.');
+  validateTemplates(e.templates, true);
+  validateKit(resolveBrand(kit, e), store.assets);
+  check(array(e.partnerLogos, 6) && e.partnerLogos.every(id => ref(store.assets, id, 'logos')), 'Select up to 6 partner logos.');
+  check(array(e.cues, 3000), 'Use up to 3000 speech segments.');
+  for (const [i, cue] of e.cues.entries()) {
+    check(range(cue.start, e.cues[i - 1]?.end ?? 0, 7200) && range(cue.end, cue.start + 0.033, 7200)
+      && string(cue.text, 500) && cue.text.trim(), 'Check timing and text for caption ' + (i + 1) + '. Keep segments in order without overlaps.');
+  }
+  check(array(e.effects, 40) && e.effects.every(f => ref(store.assets, f.id, 'sounds') && range(f.start, 0, 7200) && range(f.volume, 0, 2)), 'Check sound effect, start and volume.');
+  check(array(e.rules, 40) && e.rules.every(r => Number.isInteger(r.index) && range(r.index, 0, 39) && string(r.assetId, 36) &&
+    ['segment','keyword'].includes(r.type) && string(r.keyword, 120) && Number.isInteger(r.number) &&
+    range(r.number, 1, 3000) && range(r.offset, -7200, 7200)), 'Check B-roll rule fields.');
+  check(new Set(e.rules.map(r => r.index)).size === e.rules.length, 'Use one rule per B-roll placement.');
+  return { campaign, brand: resolveBrand(kit, e), episode: e };
+}
+
+// Resolve a fresh copy at queue time. Later kit edits never change a queued job.
+export function prepare(p, store) {
+  const snapshot = structuredClone({ assets: p.assets, clips: p.clips, settings: p.settings });
+  if (!p.episode) return { plan: buildPlan(snapshot), snapshot };
+  const studio = validateEpisode(p.episode, store);
+  const { episode: e, brand } = studio, s = snapshot.settings;
+  if (e.useTransition) {
+    s.transition = brand.transition;
+    s.transitionSeconds = brand.transitionSeconds;
+  }
+  const ids = new Set([...brand.logos, ...e.partnerLogos, ...e.effects.map(f => f.id)]);
+  if (e.useMusic && brand.music.length) {
+    s.musicSequence = brand.music;
+    s.musicAssetId = brand.music[0];
+    for (const id of brand.music) ids.add(id);
+  }
+  for (const a of store.assets.filter(a => ids.has(a.id))) {
+    snapshot.assets.push({ ...a, shared: true, role: a.type, storageName: a.id });
+  }
+  for (const r of e.rules) {
+    const cut = s.broll?.[r.index];
+    check(cut && cut.assetId === r.assetId, 'B-roll list changed. Reassign the rule for clip ' + (r.index + 1) + '.');
+    const matches = r.type === 'segment' ? e.cues : e.cues.filter(c => r.keyword.trim() && c.text.toLowerCase().includes(r.keyword.trim().toLowerCase()));
+    const cue = matches[r.number - 1];
+    check(cue, 'No matching transcript segment for B-roll ' + (r.index + 1) + '.');
+    cut.start = cue.start + r.offset;
+  }
+  const plan = buildPlan(snapshot);
+  check(e.effects.every(f => f.start < plan.duration), 'Sound effect starts after the edit.');
+  check(!e.cues.length || e.cues.at(-1).end <= plan.duration + 0.001, 'Caption ends after the edit.');
+  if (brand.templates.captions.enabled && e.cues.length) plan.captionsAssetId = null;
+  const scenes = compileScenes(studio, plan.duration, plan.segments);
+  for (const [key,t] of Object.entries(brand.templates)) {
+    if (t.enabled && !scenes.some(s => s.kind === key) && !['captions','transition','outro'].includes(key)) {
+      plan.notes.push(names[key]+' has no visible segment. Check text and timing.');
+    }
+  }
+  plan.studio = { ...studio, scenes };
+  return { snapshot, plan };
+}

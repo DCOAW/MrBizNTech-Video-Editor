@@ -8,7 +8,10 @@ import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
-import { audioIds, buildPlan, defaults, outputDimensions, planOverlay, sortSceneClips, validateSettings } from './lib/plan.mjs';
+import { openStudio } from './lib/series-store.mjs';
+import { prepare, validateEpisode, check } from './lib/series-plan.mjs';
+import { checkCanvas, thumbnail } from './lib/series-render.mjs';
+import { audioIds, defaults, outputDimensions, planOverlay, sortSceneClips, validateSettings } from './lib/plan.mjs';
 import { fonts } from './lib/overlay-design.mjs';
 import { checkTools, overlayPreview, probe, renderProject, run } from './lib/media.mjs';
 
@@ -19,6 +22,7 @@ const types = { '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.mkv': 'video/x
 
 function json(res, status, data) { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); }
 async function body(req) {
+  req.setEncoding('utf8');
   let text = '';
   for await (const chunk of req) { text += chunk; if (Buffer.byteLength(text) > 1_000_000) throw new Error('Request is too large.'); }
   try { return JSON.parse(text || '{}'); } catch { throw new Error('Invalid JSON request.'); }
@@ -58,6 +62,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
   await mkdir(dataDir, { recursive: true });
   const token = randomBytes(32).toString('hex'), locks = new Map(), live = new Map(), queue = [];
   const tools = await checkTools();
+  const studio = await openStudio(dataDir, atomic);
   let previewsRunning = 0;
   let active = null, pumping = null, closing = false;
   const location = id => { if (!uuid.test(id)) throw new Error('Invalid project id.'); return join(dataDir, id); };
@@ -74,12 +79,41 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
   const publicProject = p => ({ ...p, jobs: p.jobs.map(j => {
     const { snapshot, ...job } = j; return { ...job, ...(live.get(j.id) ?? {}) };
   }) });
-  // Render snapshots survive as records; interrupted work never masquerades as complete.
+  // Recover immutable episode snapshots in submission order. Ordinary drafts
+  // retain the original interrupted-job behavior.
   for (const id of await readdir(dataDir)) {
     if (!uuid.test(id)) continue;
     await mutate(id, p => { for (const job of p.jobs) if (['queued', 'running'].includes(job.status)) {
+      if (job.plan?.studio && job.snapshot) {
+        Object.assign(job, { status: 'queued', stage: 'Resuming', progress: 0 });
+        queue.push({ projectId: id, jobId: job.id, snapshot: job.snapshot, plan: job.plan, createdAt: job.createdAt });
+        continue;
+      }
       job.status = 'failed'; job.stage = 'Interrupted'; job.error = 'The editor stopped during this render. Generate a new draft to retry.';
     } }).catch(() => {});
+  }
+  queue.sort((a,b) => a.createdAt.localeCompare(b.createdAt));
+  if (queue.length) void pump();
+
+  async function enqueue(id, batch = false) {
+    if (!tools.ffmpeg.ok || !tools.ffprobe.ok) throw new Error('Install FFmpeg and ffprobe, then restart the editor before rendering.');
+    let item;
+    const project = await mutate(id, p => {
+      if (p.jobs.some(j => ['queued', 'running'].includes(j.status))) throw new Error('This project already has a queued or running draft. Wait or cancel it first.');
+      if (batch) check(p.episode, 'Choose an episode.');
+      if (queue.length >= 100) throw new Error('The render queue is full. Wait for a draft to finish.');
+      const jobId = randomUUID(), createdAt = new Date().toISOString();
+      try {
+        const { plan, snapshot } = prepare(p, studio.data);
+        p.jobs.push({ id: jobId, status: 'queued', stage: 'Queued', progress: 0, createdAt, plan, snapshot });
+        item = { projectId: id, jobId, plan, snapshot };
+      } catch (error) {
+        if (!batch) throw error;
+        p.jobs.push({ id: jobId, createdAt, status: 'failed', stage: 'Check settings', error: error.message, progress: 0 });
+      }
+    });
+    if (item) { queue.push(item); void pump(); }
+    return publicProject(project);
   }
   async function pump() {
     if (pumping) return;
@@ -93,6 +127,10 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
             onUpdate: patch => live.set(jobId, { ...patch, status: 'running' }) });
           await mutate(projectId, p => Object.assign(p.jobs.find(j => j.id === jobId), { status: 'completed', stage: 'Ready to review', progress: 1, output, finishedAt: new Date().toISOString() }));
         } catch (error) {
+          if (closing && plan.studio && controller.signal.aborted) {
+            await mutate(projectId, p => Object.assign(p.jobs.find(j => j.id === jobId), { status: 'queued', stage: 'Paused' }));
+            continue;
+          }
           await mutate(projectId, p => Object.assign(p.jobs.find(j => j.id === jobId), {
             status: controller.signal.aborted ? 'cancelled' : 'failed', stage: controller.signal.aborted ? 'Cancelled' : 'Render failed', error: error.message, finishedAt: new Date().toISOString(),
           })).catch(() => {});
@@ -120,6 +158,31 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         }
       }
       if (req.method === 'GET' && pathname === '/api/status') { json(res, 200, { token, tools, maxUploadBytes: maxUploadGB * 1024 ** 3 }); return; }
+      if (pathname === '/api/series' && req.method === 'GET') { json(res, 200, studio.data); return; }
+      if (pathname === '/api/series/batch' && req.method === 'POST') {
+        const { ids } = await body(req);
+        check(Array.isArray(ids) && ids.length && ids.length <= 100 && ids.every(id => typeof id === 'string' && uuid.test(id)), 'Choose up to 100 episodes.');
+        const results = [];
+        for (const id of new Set(ids)) {
+          try {
+            const job = (await enqueue(id, true)).jobs.at(-1);
+            results.push({ id, jobId: job.id, error: job.error });
+          } catch (error) { results.push({ id, error: error.message }); }
+        }
+        json(res, 202, results); return;
+      }
+      if (pathname === '/api/series/assets' && req.method === 'POST') {
+        json(res, 201, await studio.upload(req, url.searchParams)); return;
+      }
+      const shared = /^\/api\/series\/assets\/([a-f0-9-]{36})$/.exec(pathname);
+      if (shared && ['GET','HEAD'].includes(req.method)) {
+        const a = studio.data.assets.find(a => a.id === shared[1]);
+        check(a, 'Asset not found.');
+        await serveFile(req, res, join(studio.dir, a.id), a.type === 'logos' ? 'image/png' : types[extname(a.name).toLowerCase()]); return;
+      }
+      if (['/api/series/kits','/api/series/campaigns'].includes(pathname) && req.method === 'POST') {
+        json(res, 200, await studio.save(pathname.split('/').at(-1), await body(req))); return;
+      }
       if (pathname === '/api/overlay-preview' && req.method === 'POST') {
         const { text, design, aspect, quality, duration = 1, animate = false } = await body(req);
         if (typeof animate !== 'boolean') throw new Error('Invalid motion preview option.');
@@ -139,7 +202,10 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
       if (pathname === '/api/projects' && req.method === 'GET') {
         const projects = [];
         for (const id of await readdir(dataDir)) if (uuid.test(id)) {
-          try { const p = publicProject(await loadProject(id)); projects.push({ id: p.id, name: p.name, updatedAt: p.updatedAt, clips: p.clips.length, latestJob: p.jobs.at(-1) ?? null }); } catch {}
+          try { const p = publicProject(await loadProject(id)); const latest = p.jobs.at(-1);
+            const episode = p.episode && { number: p.episode.number, title: p.episode.title, campaignId: p.episode.campaignId };
+            projects.push({ id: p.id, name: p.name, updatedAt: p.updatedAt, clips: p.clips.length, episode,
+              latestJob: latest ? { ...latest, plan: latest.plan?.studio ? undefined : latest.plan } : null }); } catch {}
         }
         projects.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)); json(res, 200, { projects }); return;
       }
@@ -163,6 +229,10 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
               for (const cut of p.settings.broll) {
                 if (!p.assets.some(a => a.id === cut.assetId && a.role === 'broll')) throw new Error('Choose an uploaded B-roll source.');
               }
+            }
+            if (input.episode !== undefined) {
+              validateEpisode(input.episode, studio.data);
+              p.episode = input.episode;
             }
             if (input.name !== undefined) { if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100) throw new Error('Invalid project name.'); p.name = input.name.trim(); }
             if (input.clips !== undefined) {
@@ -229,17 +299,17 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
           if (!asset) { json(res, 404, { error: 'Source file not found.' }); return; }
           await serveFile(req, res, media[2] ? join(location(id), 'thumbs', asset.id + '.jpg') : join(location(id), 'media', asset.storageName), media[2] ? 'image/jpeg' : types[extname(asset.storageName)], url.searchParams.has('download') ? asset.name : undefined); return;
         }
-        if (action === 'plan' && req.method === 'POST') { json(res, 200, buildPlan(await loadProject(id))); return; }
+        if (action === 'thumbnail' && req.method === 'GET') {
+          const p = await loadProject(id);
+          check(p.episode, 'Choose an episode.');
+          const info = validateEpisode(p.episode, studio.data);
+          const [w,h] = outputDimensions({ ...p.settings, quality: 'final' });
+          const png = await thumbnail(info, p.settings.aspect, w, h, assetId => join(studio.dir, assetId));
+          res.writeHead(200, { 'Content-Type': 'image/png', 'Cache-Control': 'no-store' }); res.end(png); return;
+        }
+        if (action === 'plan' && req.method === 'POST') { json(res, 200, prepare(await loadProject(id), studio.data).plan); return; }
         if (action === 'jobs' && req.method === 'POST') {
-          if (!tools.ffmpeg.ok || !tools.ffprobe.ok) throw new Error('Install FFmpeg and ffprobe, then restart the editor before rendering.');
-          let item;
-          const project = await mutate(id, p => {
-            if (p.jobs.some(j => ['queued', 'running'].includes(j.status))) throw new Error('This project already has a queued or running draft. Wait or cancel it first.');
-            if (queue.length >= 8) throw new Error('The render queue is full. Wait for a draft to finish.');
-            const plan = buildPlan(p), jobId = randomUUID(), snapshot = structuredClone({ assets: p.assets, clips: p.clips, settings: p.settings });
-            p.jobs.push({ id: jobId, status: 'queued', stage: 'Queued', progress: 0, createdAt: new Date().toISOString(), plan, snapshot });
-            item = { projectId: id, jobId, plan, snapshot };
-          }); queue.push(item); void pump(); json(res, 202, publicProject(project)); return;
+          json(res, 202, await enqueue(id)); return;
         }
         const jobRoute = /^jobs\/([a-f0-9-]{36})\/(video|plan|captions|cancel)$/.exec(action);
         if (jobRoute) {
@@ -260,7 +330,10 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
           }
         }
       }
-      const staticFiles = { '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
+      const staticFiles = {
+        '/studio': ['studio.html', 'text/html; charset=utf-8'], '/studio.css': ['studio.css', 'text/css'],
+        '/studio.js': ['studio.js', 'text/javascript'], '/series.mjs': ['../lib/series.mjs', 'text/javascript'],
+        '/series-draw.mjs': ['../lib/series-draw.mjs', 'text/javascript'], '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
         ...Object.fromEntries(Object.values(fonts).map(({ file }) => ['/fonts/' + file, ['../fonts/' + file, 'font/ttf']])),
         '/overlay-designer.js': ['overlay-designer.js', 'text/javascript'], '/overlay-design.mjs': ['../lib/overlay-design.mjs', 'text/javascript'] };
       if (['GET', 'HEAD'].includes(req.method) && staticFiles[pathname]) {
@@ -275,14 +348,22 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
   server.requestTimeout = 0; server.timeout = 0;
   return { server, tools, async close() {
     closing = true; active?.controller.abort();
-    for (const item of queue.splice(0)) await mutate(item.projectId, p => Object.assign(p.jobs.find(j => j.id === item.jobId), { status: 'failed', stage: 'Interrupted', error: 'The editor stopped. Generate a new draft to retry.' }));
+    for (const item of queue.splice(0)) if (!item.plan.studio) await mutate(item.projectId, p => Object.assign(p.jobs.find(j => j.id === item.jobId), { status: 'failed', stage: 'Interrupted', error: 'The editor stopped. Generate a new draft to retry.' }));
     await pumping; server.closeAllConnections(); await new Promise(resolveClose => server.close(resolveClose));
   } };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('Install Node.js 22 or newer.');
-  if (process.argv.includes('--check')) { const tools = await checkTools(); console.log(JSON.stringify(tools, null, 2)); process.exitCode = Object.values(tools).every(t => t.ok) ? 0 : 1; }
+  if (process.argv.includes('--check')) {
+    const tools = await checkTools();
+    const filters = tools.ffmpeg.ok ? await run('ffmpeg', ['-hide_banner', '-filters']) : '';
+    const features = Object.fromEntries(['drawtext','subtitles','overlay','loudnorm','sidechaincompress','xfade','aeval']
+      .map(name => [name, filters.split('\n').some(line => line.trim().split(/\s+/)[1] === name)]));
+    const series = await checkCanvas();
+    console.log(JSON.stringify({ ...tools, features, series }, null, 2));
+    process.exitCode = Object.values(tools).every(t => t.ok) ? 0 : 1;
+  }
   else {
     const app = await createEditorApp(), port = Number(process.env.PORT || 4173);
     app.server.on('error', error => { console.error(error.code === 'EADDRINUSE' ? `Port ${port} is in use. Try PORT=4174 npm start.` : error.message); process.exitCode = 1; });

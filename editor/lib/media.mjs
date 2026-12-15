@@ -1,3 +1,4 @@
+import { studioTrack, thumbnail } from './series-render.mjs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import fontWidths from './font-widths.json' with { type: 'json' };
@@ -131,7 +132,13 @@ export async function overlayPreview(item, width, height, signal, animate = fals
 export async function renderProject({ project, plan, projectDir, jobId, onUpdate, signal }) {
   const dir = join(projectDir, 'jobs', jobId); await mkdir(dir, { recursive: true });
   const assets = new Map(project.assets.map(a => [a.id, a]));
-  const source = id => join(projectDir, 'media', assets.get(id).storageName);
+  const source = id => assets.get(id).shared ? join(projectDir, '..', 'brand-assets', id) : join(projectDir, 'media', assets.get(id).storageName);
+  const studio = plan.studio;
+  // Some AAC sources contain digital silence. Avoid feeding non-finite
+  // loudnorm output into the speech sidechain or the final AAC encoder.
+  const finite = "aeval='if(isnan(val(ch))+isinf(val(ch)),0,val(ch))':c=same,";
+  const normalize = studio?.episode.normalize ? 'loudnorm=I=-18:TP=-2:LRA=9,aresample=48000,' + finite : '';
+  const speech = plan.segments.some(segment => assets.get(segment.assetId).hasAudio) ? normalize : '';
   const count = plan.segments.length;
   for (let i = 0; i < count; i++) {
     const segment = plan.segments[i], asset = assets.get(segment.assetId), d = sec(segment.duration);
@@ -179,11 +186,11 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     return file;
   }
   let input = 1;
-  filters.push(`[0:a]volume=${settings.originalVolume},apad,atrim=duration=${d}[original]`);
+  filters.push(`[0:a]${speech}volume=${settings.originalVolume},apad,atrim=duration=${d}[original]`);
   let dialogue = 'original';
   if (plan.voiceAssetId) {
     args.push('-i', await audioSequence(plan.voiceAssetIds ?? [plan.voiceAssetId], 'voiceover'));
-    filters.push(`[${input++}:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,volume=${settings.voiceVolume},adelay=${Math.round(settings.voiceStart * 1000)}:all=1,apad,atrim=duration=${d}[voice]`);
+    filters.push(`[${input++}:a]aresample=48000,aformat=channel_layouts=stereo,asetpts=PTS-STARTPTS,${normalize}volume=${settings.voiceVolume},adelay=${Math.round(settings.voiceStart * 1000)}:all=1,apad,atrim=duration=${d}[voice]`);
     filters.push('[original][voice]amix=inputs=2:duration=longest:normalize=0[dialogue]'); dialogue = 'dialogue';
   }
   let mix = dialogue;
@@ -198,7 +205,13 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     } else filters.push(`[${dialogue}][music]amix=inputs=2:duration=longest:normalize=0[mix]`);
     mix = 'mix';
   }
-  filters.push(`[${mix}]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,atrim=duration=${d}[out]`);
+  for (const [i, effect] of (studio?.episode.effects ?? []).entries()) {
+    args.push('-protocol_whitelist', 'file,pipe', '-i', source(effect.id));
+    filters.push(`[${input++}:a]aresample=48000,asetpts=PTS-STARTPTS,volume=${effect.volume},adelay=${Math.round(effect.start*1000)}:all=1[sfx${i}]`);
+    filters.push(`[${mix}][sfx${i}]amix=inputs=2:duration=first:normalize=0[effect${i}]`);
+    mix = 'effect'+i;
+  }
+  filters.push(`[${mix}]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,${studio ? finite : ''}atrim=duration=${d}[out]`);
   // Composite picture only, after transitions and before captions and titles.
   // The original audio graph and edit length never depend on the cutaways.
   let picture = '0:v:0';
@@ -215,6 +228,24 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
       filters.push(`${picture}[cut${i}]overlay=enable='gte(n,${start})*lt(n,${end})'[placed${i}]`);
       picture = `[placed${i}]`;
     }
+  }
+  const layerDir = join(dir, 'layers');
+  if (studio) {
+    await mkdir(layerDir, { recursive:true });
+    try {
+      await studioTrack(plan, layerDir, source, signal, onUpdate);
+      await writeFile(join(dir, 'thumbnail.png'), await thumbnail(studio, settings.aspect, plan.width, plan.height, source));
+    } catch (error) {
+      await rm(layerDir, { recursive:true, force:true });
+      throw error;
+    }
+    args.push('-protocol_whitelist', 'file', '-f', 'concat', '-safe', '0', '-i', 'layers/layers.ffconcat');
+    if (!plan.broll?.length) {
+      filters.push('[0:v]setpts=PTS-STARTPTS[main]');
+      picture = '[main]';
+    }
+    filters.push(`${picture}[${input++}:v]overlay=repeatlast=1[branded]`);
+    picture = '[branded]';
   }
   const videoFilters = [];
   // Joined MP4s can begin a fraction of a frame after zero due to AAC priming.
@@ -234,7 +265,7 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     }
   }
   if (videoFilters.length) {
-    const inputLabel = plan.broll?.length ? picture : '[0:v]';
+    const inputLabel = picture === '0:v:0' ? '[0:v]' : picture;
     filters.push(inputLabel + videoFilters.join(',') + '[finished]');
     picture = '[finished]';
   }
@@ -242,8 +273,12 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
   if (picture !== '0:v:0') args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-threads', '2');
   else args.push('-c:v', 'copy');
   args.push('-c:a', 'aac', '-b:a', '192k', '-t', d, '-movflags', '+faststart', '-progress', 'pipe:1', join(dir, 'draft.mp4'));
-  await run('ffmpeg', args, { cwd: dir, signal, timeout: 7200_000,
-    onProgress: seconds => onUpdate({ progress: Math.min(0.96, 0.78 + 0.18 * seconds / plan.duration), stage: 'Encoding MP4' }) });
+  try {
+    await run('ffmpeg', args, { cwd: dir, signal, timeout: 7200_000,
+      onProgress: seconds => onUpdate({ progress: Math.min(0.96, 0.83 + 0.13 * seconds / plan.duration), stage: 'Encoding MP4' }) });
+  } finally {
+    if (studio) await rm(layerDir, { recursive:true, force:true });
+  }
   const output = await probe(join(dir, 'draft.mp4'));
   if (!output.hasVideo || !output.hasAudio || Math.abs(output.duration - plan.duration) > Math.max(0.2, count / 30 + 0.05)) throw new Error('Output duration or streams did not match the edit plan. Review the source files and try again.');
   await writeFile(join(dir, 'edit-plan.json'), JSON.stringify(plan, null, 2));

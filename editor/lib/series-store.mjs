@@ -1,0 +1,84 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { join, extname } from 'node:path';
+import { newKit } from './series.mjs';
+import { check, validateKit } from './series-plan.mjs';
+import { normalizeLogo } from './series-render.mjs';
+import { probe } from './media.mjs';
+
+export async function openStudio(dataDir, atomic) {
+  const dir = join(dataDir, 'brand-assets'), path = join(dataDir, 'studio.json');
+  await mkdir(dir, { recursive: true });
+  let data;
+  try { data = JSON.parse(await readFile(path, 'utf8')); }
+  catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    const kit = { ...newKit(), id: randomUUID() };
+    data = { kits: [kit], campaigns: [{ id: randomUUID(), kitId: kit.id, name: kit.name,
+      credit: 'On Another World × MrBizNTech' }], assets: [] };
+    await atomic(path, data);
+  }
+  let pending = Promise.resolve();
+  function write(fn) {
+    const update = pending.catch(() => {}).then(async () => {
+      const draft = structuredClone(data);
+      const item = fn(draft);
+      await atomic(path, draft);
+      data = draft;
+      return item;
+    });
+    pending = update;
+    return update;
+  }
+  function save(kind, input) {
+    return write(draft => {
+      check(kind === 'kits' || kind === 'campaigns', 'Choose kits or campaigns.');
+      const list = draft[kind], index = list.findIndex(x => x.id === input.id);
+      check(!input.id || index >= 0, 'Record not found.');
+      const id = input.id || randomUUID();
+      let item;
+      if (kind === 'kits') item = { ...validateKit(input, draft.assets), id };
+      else {
+        const { name, credit, kitId } = input;
+        check(typeof name === 'string' && name.trim() && name.length <= 100 && typeof credit === 'string' &&
+          credit.length <= 150 && draft.kits.some(k => k.id === kitId), 'Enter campaign name, credit and kit.');
+        item = { id, name, credit, kitId };
+      }
+      if (index >= 0) list[index] = item;
+      else list.push(item);
+      return item;
+    });
+  }
+  async function upload(req, params) {
+    const name = params.get('name') || '', type = params.get('type');
+    const isLogo = type === 'logos';
+    check(name && name.length <= 240 && ['logos','music','sounds'].includes(type), 'Choose a logo, music or sound file.');
+    const ext = extname(name).toLowerCase();
+    check(isLogo ? ['.svg','.png'].includes(ext) : ['.mp3','.m4a','.wav','.ogg','.flac','.aac'].includes(ext), 'Unsupported library format.');
+    const id = randomUUID(), file = join(dir, id);
+    try {
+      let bytes = 0;
+      const incoming = async function* () {
+        for await (const chunk of req) {
+          bytes += chunk.length;
+          check(bytes <= (isLogo ? 16 : 256)*1024**2, 'Logo limit is 16 MB. Audio limit is 256 MB.');
+          yield chunk;
+        }
+      };
+      await writeFile(file, incoming(), { flag: 'wx' });
+      let duration;
+      if (isLogo) await writeFile(file, await normalizeLogo(await readFile(file)));
+      else {
+        const meta = await probe(file);
+        check(meta.hasAudio, 'This file has no audio track.');
+        duration = meta.duration;
+      }
+      return await write(draft => {
+        const asset = { id, name, type, duration };
+        draft.assets.push(asset);
+        return asset;
+      });
+    } catch (error) { await rm(file, { force: true }); throw error; }
+  }
+  return { get data() { return data; }, save, upload, dir };
+}

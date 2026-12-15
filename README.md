@@ -12,13 +12,20 @@ Install **Node.js 22+** and **FFmpeg / ffprobe**. On a Mac with Homebrew:
 brew install node ffmpeg
 git clone https://github.com/DCOAW/MrBizNTech-Video-Editor.git
 cd MrBizNTech-Video-Editor
+npm ci --omit=dev
+npm run editor:check
 npm start
 ```
 
 Open **http://localhost:4173** if a browser does not open automatically. Keep the
-terminal running. The browser editor has no npm runtime dependencies, API keys
-or Chromium requirement; `npm ci` installs tools for the upstream HyperFrames
-workflows and full development checks when needed.
+terminal running. Series Studio uses a local Canvas renderer and requires no
+API key. Use `npm ci` instead for the upstream HyperFrames workflows and full
+development checks.
+
+Open **[Series Studio](docs/SERIES-STUDIO.md)** in the sidebar to start **12 Days
+of Possibilities** or create another campaign. Save shared brand kits, preview
+nine motion templates, import editable SRT or WebVTT speech segments, match
+B-roll to keywords, and queue episodes for export in four aspect ratios.
 
 Upload and order clips → add music / voiceover → choose timing and transitions
 → generate → review / download. Music and narration can be replaced for the next
