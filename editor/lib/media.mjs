@@ -27,12 +27,13 @@ export function run(command, args, { cwd, onProgress, signal, timeout = 0 } = {}
   });
 }
 
-export async function probe(file) {
+export async function probe(file, videoOnly = false) {
   const data = JSON.parse(await run('ffprobe', ['-v', 'error', '-protocol_whitelist', 'file,pipe',
     '-format_whitelist', 'mov,matroska,webm,mp3,wav,flac,ogg,aac', '-show_format', '-show_streams', '-of', 'json', file], { timeout: 60000 }));
   const video = data.streams.find(s => s.codec_type === 'video' && !s.disposition?.attached_pic);
   const audio = data.streams.find(s => s.codec_type === 'audio');
-  const duration = Number(data.format.duration ?? video?.duration ?? audio?.duration);
+  const duration = videoOnly && Number(video?.duration) > 0
+    ? Number(video.duration) : Number(data.format.duration ?? video?.duration ?? audio?.duration);
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('The file has no readable duration. Try exporting it as MP4, WAV or MP3.');
   return { duration, hasVideo: !!video, hasAudio: !!audio, width: video?.width ?? null, height: video?.height ?? null };
 }
@@ -53,9 +54,9 @@ function motionExpressions(item, width, height) {
   const { seconds, enter, exit } = item.appearance.motion;
   const duration = item.end - item.start;
   const ramp = Math.min(seconds, duration / 3);
-  const into = `clip((${sec(item.start + ramp)}-t)/${sec(ramp)},0,1)`;
-  const out = `clip((t-${sec(item.end - ramp)})/${sec(ramp)},0,1)`;
-  const offset = (axis, extent) => `+(${Math.round(enter[axis] * extent)})*${into}^2+(${Math.round(exit[axis] * extent)})*${out}^2`;
+  const into = !enter ? '0' : `clip((${sec(item.start + ramp)}-t)/${sec(ramp)},0,1)`;
+  const out = !exit ? '0' : `clip((t-${sec(item.end - ramp)})/${sec(ramp)},0,1)`;
+  const offset = (axis, extent) => `+(${Math.round((enter?.[axis] ?? 0) * extent)})*${into}^2+(${Math.round((exit?.[axis] ?? 0) * extent)})*${out}^2`;
   return { x: offset(0, width), y: offset(1, height), alpha: `:alpha='(1-${into})*(1-${out})'` };
 }
 
@@ -198,11 +199,27 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     mix = 'mix';
   }
   filters.push(`[${mix}]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,atrim=duration=${d}[out]`);
-  args.push('-filter_complex', filters.join(';'), '-map', '0:v:0', '-map', '[out]');
+  // Composite picture only, after transitions and before captions and titles.
+  // The original audio graph and edit length never depend on the cutaways.
+  let picture = '0:v:0';
+  if (plan.broll?.length) {
+    // AAC priming can leave the last frame just short of a full tick.
+    filters.push(`[0:v]setpts=PTS-STARTPTS,fps=30,tpad=stop_mode=clone:stop=1,trim=end_frame=${Math.round(plan.duration * 30)}[base]`);
+    picture = '[base]';
+    for (const [i, cut] of plan.broll.entries()) {
+      args.push('-threads', '1', '-protocol_whitelist', 'file,pipe', '-ss', sec(cut.sourceStart),
+        '-t', sec(cut.duration), '-i', source(cut.assetId));
+      const start = Math.round(cut.start * 30), end = Math.round(cut.end * 30);
+      filters.push(`[${input++}:V:0]setpts=PTS-STARTPTS,fps=30:eof_action=pass,scale=${plan.width}:${plan.height}:force_original_aspect_ratio=increase,` +
+        `crop=${plan.width}:${plan.height},setsar=1,format=yuv420p,setpts=PTS+${start}[cut${i}]`);
+      filters.push(`${picture}[cut${i}]overlay=enable='gte(n,${start})*lt(n,${end})'[placed${i}]`);
+      picture = `[placed${i}]`;
+    }
+  }
   const videoFilters = [];
   // Joined MP4s can begin a fraction of a frame after zero due to AAC priming.
   // The motion clock and the browser preview both start at frame zero.
-  if (plan.overlays?.some(item => item.appearance.motion)) videoFilters.push('setpts=PTS-STARTPTS');
+  if (!plan.broll?.length && plan.overlays?.some(item => item.appearance.motion)) videoFilters.push('setpts=PTS-STARTPTS');
   if (plan.captionsAssetId) {
     await copyFile(source(plan.captionsAssetId), join(dir, 'captions.srt'));
     videoFilters.push('subtitles=captions.srt');
@@ -216,7 +233,13 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
       videoFilters.push(...itemFilters.map(filter => filter + window));
     }
   }
-  if (videoFilters.length) args.push('-vf', videoFilters.join(','), '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-threads', '2');
+  if (videoFilters.length) {
+    const inputLabel = plan.broll?.length ? picture : '[0:v]';
+    filters.push(inputLabel + videoFilters.join(',') + '[finished]');
+    picture = '[finished]';
+  }
+  args.push('-filter_complex', filters.join(';'), '-map', picture, '-map', '[out]');
+  if (picture !== '0:v:0') args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-threads', '2');
   else args.push('-c:v', 'copy');
   args.push('-c:a', 'aac', '-b:a', '192k', '-t', d, '-movflags', '+faststart', '-progress', 'pipe:1', join(dir, 'draft.mp4'));
   await run('ffmpeg', args, { cwd: dir, signal, timeout: 7200_000,

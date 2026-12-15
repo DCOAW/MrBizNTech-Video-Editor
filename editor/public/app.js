@@ -59,6 +59,45 @@ function render() {
   if (state.step === 0) renderFootage(); if (state.step === 1) renderSound(); if (state.step === 2) renderEdit(); if (state.step === 3) renderReview(true);
   setBusy(state.busy);
 }
+function brollPanel({ assets, settings }) {
+  const cuts = settings.broll ?? [];
+  const sources = assets.filter(a => a.role === 'broll');
+  const interval = !!settings.brollEvery;
+  return `<section class="panel broll">
+    <div class="broll-heading"><div><div class="eyebrow">OPTIONAL · ${cuts.length} / 40</div><h3>B-roll cutaways</h3></div>
+      <button class="secondary" data-action="browse" data-role="broll">Add B-roll ＋</button>
+      <input class="file-input" type="file" id="broll-files" data-role="broll" multiple accept=".mp4,.mov,.mkv,.webm,.m4v" aria-label="Upload B-roll clips">
+    </div>
+    <p class="field-hint">Cover the picture with a full-frame crop. Your main audio and edit length stay the same.</p>
+    ${cuts.some(c => c.start == null) ? `<div class="broll-schedule">
+      <label class="field">Automatic placement<select data-broll="schedule">
+        <option value="spread">Spread across edit</option><option value="interval"${selected(interval, true)}>Regular intervals</option>
+      </select></label>
+      ${interval ? `<label class="field">First at (s)<input type="number" min="0" step="0.1" data-setting="brollFirst" value="${settings.brollFirst ?? 0}"></label>
+        <label class="field">Every (s)<input type="number" min="0.1" step="0.1" data-setting="brollEvery" value="${settings.brollEvery}"></label>` : ''}
+      <p class="field-hint">Auto follows upload order and skips manual slots. Check times in Edit → Preview edit plan.</p>
+    </div>` : ''}
+    ${cuts.map((cut, i) => {
+      const a = sources.find(a => a.id === cut.assetId);
+      const field = (key, label, min) => `<label class="field">${label}<input type="number" aria-label="B-roll ${i+1} ${label}" min="${min}" step="0.01" data-broll="${key}" data-index="${i}" value="${cut[key]}"></label>`;
+      return `<article class="broll-row">
+        <button class="broll-source" data-action="preview" data-id="${a.id}" aria-label="Preview B-roll ${i+1}">
+          <img src="${assetURL(a.id)}/thumbnail" alt="" loading="lazy"><span>${escape(a.name)}<small>▷ Preview · ${duration(a.duration)}</small></span>
+        </button>
+        <div class="broll-fields">
+          <label class="field">Placement<select aria-label="B-roll ${i+1} placement" data-broll="mode" data-index="${i}">
+            <option value="auto">Auto</option><option value="manual"${selected(cut.start != null, true)}>Manual</option>
+          </select></label>
+          ${cut.start != null ? field('start', 'Timeline (s)', 0) : ''}
+          ${field('sourceStart', 'Source in (s)', 0)}${field('duration', 'Length (s)', 0.1)}
+        </div>
+        <button class="icon-button" data-action="broll-remove" data-index="${i}" aria-label="Remove B-roll ${i+1}" title="Remove placement">×</button>
+      </article>`;
+    }).join('')}
+    ${sources.length ? `<details class="source-shelf"><summary>Reuse a B-roll source</summary>${sources.map(a => `<button class="secondary" data-action="broll-add" data-id="${a.id}">＋ ${escape(a.name)}</button>`).join('')}</details>` : ''}
+  </section>`;
+}
+
 function renderFootage() {
   const p = state.project, total = p.clips.reduce((sum, c) => sum + c.outSeconds - c.inSeconds, 0), used = new Set(p.clips.map(c => c.assetId));
   const unused = p.assets.filter(a => a.role === 'video' && !used.has(a.id));
@@ -70,6 +109,7 @@ function renderFootage() {
       return `<article class="clip" draggable="true" data-index="${i}"><span class="clip-number" title="Drag to reorder">${String(i + 1).padStart(2, '0')}</span><img src="${assetURL(a.id)}/thumbnail" alt="" loading="lazy"><div class="clip-name"><strong>${escape(a.name)}</strong><small>${duration(a.duration)} · ${a.width} × ${a.height} · ${a.hasAudio ? 'With audio' : 'Silent'}</small></div><div class="clip-trims"><label>IN / SEC<input type="number" min="0" step="0.1" max="${a.duration}" value="${Number(clip.inSeconds.toFixed(3))}" data-trim="inSeconds" data-index="${i}" aria-label="Clip ${i + 1} start seconds"></label><label>OUT / SEC<input type="number" min="0.25" step="0.1" max="${a.duration}" value="${Number(clip.outSeconds.toFixed(3))}" data-trim="outSeconds" data-index="${i}" aria-label="Clip ${i + 1} end seconds"></label></div><div class="clip-actions"><button class="icon-button" data-action="preview" data-id="${a.id}" aria-label="Preview clip ${i + 1}" title="Preview">▷</button><button class="icon-button" data-action="up" data-index="${i}" aria-label="Move clip ${i + 1} up" title="Move up">↑</button><button class="icon-button" data-action="down" data-index="${i}" aria-label="Move clip ${i + 1} down" title="Move down">↓</button><button class="icon-button" data-action="remove" data-index="${i}" aria-label="Remove clip ${i + 1} from sequence" title="Remove from sequence">×</button></div></article>`;
     }).join('') : '<div class="sequence-empty">Your sequence is a blank canvas.<br>Upload a few clips to get started.</div>'}</div>
     ${unused.length ? `<details class="source-shelf"><summary>${unused.length} source file(s) outside this sequence</summary>${unused.map(a => `<button class="secondary" data-action="restore" data-id="${a.id}">＋ ${escape(a.name)}</button>`).join('')}</details>` : ''}
+    ${brollPanel(p)}
     ${footer('Drag clips or use the arrows. Removing a clip keeps its source file.', 'Add sound', 1)}`;
 }
 function trackOptions(role, setting) {
@@ -134,7 +174,7 @@ function renderEdit() {
 function renderPlan() {
   const el = $('#plan-panel'); if (!el) return;
   const p = state.plan;
-  el.innerHTML = `<div class="eyebrow">BEFORE THE FIRST CUT</div><h3>Your edit at a glance.</h3>${p ? `<div class="plan-metrics"><div class="plan-metric"><strong>${duration(p.duration)}</strong><small>PLANNED LENGTH</small></div><div class="plan-metric"><strong>${p.segments.length}</strong><small>CLIPS IN ORDER</small></div></div><div class="plan-list"><div><span>Canvas</span><span>${p.width} × ${p.height}</span></div><div><span>Transitions</span><span>${escape(p.settings.transition)}${p.transitionSeconds ? ` / ${p.transitionSeconds.toFixed(2)}s` : ''}</span></div><div><span>Voiceover</span><span>${p.voiceAssetId ? 'Included' : 'None'}</span></div><div><span>Music</span><span>${p.musicAssetId ? 'Included' : 'None'}</span></div><div><span>Captions</span><span>${p.captionsAssetId ? 'Supplied SRT' : 'None'}</span></div></div>${(p.overlays ?? []).map(item => `<p class="plan-note"><span class="overlay-lines">${escape(item.lines.join('\n'))}</span> ${duration(item.start)}–${duration(item.end)} · ${escape(item.style)} (${escape(item.font.split(':')[0])})</p>`).join('')}${p.appliedInstructions.map(n => `<p class="plan-note">${escape(n)}</p>`).join('')}${p.notes.map(n => `<p class="plan-note">${escape(n)}</p>`).join('')}` : '<div class="plan-empty">Check the timing, track choices and transition settings before generating a draft.</div>'}<button class="secondary" data-action="plan">${p ? 'Refresh' : 'Preview'} edit plan ↗</button>`;
+  el.innerHTML = `<div class="eyebrow">BEFORE THE FIRST CUT</div><h3>Your edit at a glance.</h3>${p ? `<div class="plan-metrics"><div class="plan-metric"><strong>${duration(p.duration)}</strong><small>PLANNED LENGTH</small></div><div class="plan-metric"><strong>${p.segments.length}</strong><small>CLIPS IN ORDER</small></div></div><div class="plan-list"><div><span>Canvas</span><span>${p.width} × ${p.height}</span></div><div><span>Transitions</span><span>${escape(p.settings.transition)}${p.transitionSeconds ? ` / ${p.transitionSeconds.toFixed(2)}s` : ''}</span></div><div><span>Voiceover</span><span>${p.voiceAssetId ? 'Included' : 'None'}</span></div><div><span>Music</span><span>${p.musicAssetId ? 'Included' : 'None'}</span></div><div><span>Captions</span><span>${p.captionsAssetId ? 'Supplied SRT' : 'None'}</span></div></div>${(p.broll ?? []).map(cut => `<p class="plan-note">B-roll · ${cut.auto ? 'Auto' : 'Manual'} · ${cut.start.toFixed(2)}–${cut.end.toFixed(2)}s<br>${escape(cut.name)}</p>`).join('')}${(p.overlays ?? []).map(item => `<p class="plan-note"><span class="overlay-lines">${escape(item.lines.join('\n'))}</span> ${duration(item.start)}–${duration(item.end)} · ${escape(item.style)} (${escape(item.font.split(':')[0])})</p>`).join('')}${p.appliedInstructions.map(n => `<p class="plan-note">${escape(n)}</p>`).join('')}${p.notes.map(n => `<p class="plan-note">${escape(n)}</p>`).join('')}` : '<div class="plan-empty">Check the timing, track choices and transition settings before generating a draft.</div>'}<button class="secondary" data-action="plan">${p ? 'Refresh' : 'Preview'} edit plan ↗</button>`;
 }
 function renderReview(force = false) {
   if (state.step !== 3 || !$('#screen')) return;
@@ -172,6 +212,9 @@ function uploadFile(file, role) {
 }
 async function upload(files, role) {
   if (!state.project || state.busy || !files.length) return;
+  if (role === 'broll' && (state.project.settings.broll?.length ?? 0) + files.length > 40) {
+    notify('Add up to 40 B-roll placements. Choose a smaller batch.', true); return;
+  }
   if (role === 'video' && state.project.clips.length + files.length > 40) { notify('A sequence supports up to 40 clips. Choose a smaller batch.', true); return; }
   await saveNow(); setBusy(true); $('#upload-progress').hidden = false;
   try {
@@ -210,6 +253,16 @@ $('#main').addEventListener('click', async e => {
     const action = button.dataset.action;
     if (action === 'new') { $('#new-project').click(); return; }
     if (action === 'browse') { $(`#${button.dataset.role}-files`).click(); return; }
+    if (action === 'broll-add' || action === 'broll-remove') {
+      const cuts = state.project.settings.broll ??= [];
+      if (action === 'broll-remove') cuts.splice(Number(button.dataset.index), 1);
+      else {
+        if (cuts.length >= 40) throw new Error('Add up to 40 B-roll placements.');
+        const a = state.project.assets.find(a => a.id === button.dataset.id);
+        cuts.push({ assetId: a.id, sourceStart: 0, start: null, duration: Math.min(3, Math.floor(a.duration * 1000) / 1000) });
+      }
+      changed(); renderFootage(); return;
+    }
     if (action?.startsWith('audio-')) {
       const kind = button.dataset.kind;
       const settings = state.project.settings;
@@ -269,6 +322,17 @@ $('#main').addEventListener('toggle', e => {
   else if (!document.querySelector('.overlay-designer[open]')) { designerIndex = -1; clearStylePreview(); }
 }, true);
 $('#main').addEventListener('input', e => {
+  const field = e.target.dataset.broll;
+  if (field && !state.busy) {
+    const settings = state.project.settings;
+    const cut = settings.broll[Number(e.target.dataset.index)];
+    if (field === 'schedule') settings.brollEvery = e.target.value === 'interval' ? 10 : 0;
+    else if (field === 'mode') cut.start = e.target.value === 'manual' ? 0 : null;
+    else cut[field] = Number(e.target.value);
+    changed();
+    if (field === 'schedule' || field === 'mode') renderFootage();
+    return;
+  }
   const setting = e.target.dataset.design;
   if (setting && !state.busy) {
     const item = state.project.settings.overlays[Number(e.target.dataset.index)];
@@ -289,6 +353,7 @@ $('#main').addEventListener('input', e => {
   const key = e.target.dataset.setting; if (!key || state.busy) return;
   let value = e.target.type === 'checkbox' ? e.target.checked : e.target.value;
   if (e.target.type === 'number' || e.target.type === 'range') value = Number(value);
+  if (key === 'brollEvery' && !value) value = null; // Zero is reserved for spread mode.
   if (e.target.dataset.volume) { value /= 100; const out = $(`#${key}-out`); if (out) out.value = `${Math.round(value * 100)}%`; }
   if (key.endsWith('AssetId') && !value) value = null;
   state.project.settings[key] = value; changed();

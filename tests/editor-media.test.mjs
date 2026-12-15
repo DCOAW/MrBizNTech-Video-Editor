@@ -229,3 +229,53 @@ test('motion exports and preview clips share their entrance, hold and exit frame
   }
   assert.ok(widths[0] > 800 && widths[1] < 160 && widths[1] > widths[2], `Background widths: ${widths}`);
 });
+
+test('B-roll switches on the planned frames, under titles, without replacing speech', { skip: !hasTools, timeout: 60000 }, async t => {
+  const dir = await mkdtemp(join(tmpdir(), 'cutaways-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  await mkdir(join(dir, 'media'));
+  const assetId = '11111111-1111-4111-8111-111111111111';
+  await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=red:s=320x180:r=30:d=3',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=3', '-c:v', 'libx264', '-threads', '1', join(dir, 'media', 'main.mp4')]);
+  await run('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=blue:s=180x320:r=24:d=1',
+    '-f', 'lavfi', '-i', 'color=lime:s=180x320:r=24:d=1', '-f', 'lavfi', '-i', 'sine=frequency=1300:duration=2',
+    '-filter_complex', '[0:v][1:v]concat=n=2:v=1:a=0[v]', '-map', '[v]', '-map', '2:a', '-c:v', 'libx264', '-threads', '1',
+    join(dir, 'media', 'cut.mp4')]);
+  const draw = /\bdrawtext\b/.test(await run('ffmpeg', ['-hide_banner', '-filters']));
+  const project = {
+    assets: [{ id: 'main', role: 'video', duration: 3, storageName: 'main.mp4', hasAudio: true },
+      { id: assetId, role: 'broll', duration: 2, storageName: 'cut.mp4', name: 'Cut', hasAudio: true }],
+    clips: [{ assetId: 'main', inSeconds: 0, outSeconds: 3 }],
+    settings: { aspect: 'square', brollFirst: 0.5, brollEvery: 1, broll: [
+      { assetId, duration: 0.5 }, { assetId, duration: 0.5, sourceStart: 1.1, start: 1.5 },
+    ], overlays: draw ? [{ start: 0.5, end: 1, text: 'LIVE', design: { template: 'headline', enter: 'none', exit: 'fade' } }] : [] },
+  };
+  const plan = buildPlan(project);
+  await renderProject({ project, plan, projectDir: dir, jobId: 'qa', onUpdate() {} });
+  const output = join(dir, 'jobs', 'qa', 'draft.mp4');
+  function decode(args) {
+    const result = spawnSync('ffmpeg', ['-v', 'error', '-i', output, ...args, 'pipe:1'], { maxBuffer: 4000000 });
+    assert.equal(result.status, 0, result.stderr.toString());
+    return result.stdout;
+  }
+  const frames = decode(['-vf', 'crop=2:2:12:300', '-f', 'rawvideo', '-pix_fmt', 'rgb24']);
+  assert.equal(frames.length, 90 * 12);
+  for (let n = 0; n < 90; n++) {
+    const channel = n >= 15 && n < 30 ? 2 : n >= 45 && n < 60 ? 1 : 0;
+    assert.ok(frames[n * 12 + channel] > 220, `Unexpected picture at frame ${n}`);
+  }
+  if (draw) {
+    const titles = decode(['-vf', 'select=eq(n\\,15)+eq(n\\,29),crop=200:80:170:50', '-vsync', '0', '-f', 'rawvideo', '-pix_fmt', 'rgb24']);
+    const green = frame => titles.subarray(frame * 48000, (frame + 1) * 48000).filter((_, i) => i % 3 === 1);
+    assert.equal(titles.length, 96000);
+    assert.ok(green(0).some(v => v > 190) && green(1).every(v => v < 120), 'Instant text entrance and fade exit over blue');
+  }
+  const audio = decode(['-ac', '1', '-ar', '48000', '-f', 's16le']);
+  for (const at of [0.65, 1.65]) {
+    let crossings = 0;
+    for (let i = at * 48000; i < at * 48000 + 9600; i++) {
+      if (audio.readInt16LE(i * 2) > 0 && audio.readInt16LE(i * 2 - 2) <= 0) crossings++;
+    }
+    assert.ok(Math.abs(crossings - 88) < 3, '440 Hz main audio continues under both cutaways');
+  }
+});
