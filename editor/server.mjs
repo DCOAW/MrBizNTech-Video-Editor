@@ -8,6 +8,8 @@ import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto';
 import { dirname, extname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
+import { validateInterview } from './lib/interview.mjs';
+import { scanTake } from './lib/interview-scan.mjs';
 import { openStudio } from './lib/series-store.mjs';
 import { prepare, validateEpisode, check } from './lib/series-plan.mjs';
 import { checkCanvas, thumbnail } from './lib/series-render.mjs';
@@ -63,6 +65,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
   const token = randomBytes(32).toString('hex'), locks = new Map(), live = new Map(), queue = [];
   const tools = await checkTools();
   const studio = await openStudio(dataDir, atomic);
+  let analysis;
   let previewsRunning = 0;
   let active = null, pumping = null, closing = false;
   const location = id => { if (!uuid.test(id)) throw new Error('Invalid project id.'); return join(dataDir, id); };
@@ -230,6 +233,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
                 if (!p.assets.some(a => a.id === cut.assetId && a.role === 'broll')) throw new Error('Choose an uploaded B-roll source.');
               }
             }
+            if (input.interview !== undefined) p.interview = validateInterview(input.interview,p.assets);
             if (input.episode !== undefined) {
               validateEpisode(input.episode, studio.data);
               p.episode = input.episode;
@@ -244,6 +248,20 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
               });
             }
           }); json(res, 200, publicProject(project)); return;
+        }
+        if (action === 'interview-scan' && req.method === 'POST') {
+          const {assetId,transcribe} = await body(req);
+          const p = await loadProject(id);
+          const a = p.assets.find(a => a.id === assetId && a.role === 'video' && a.hasAudio);
+          check(a && a.duration <= 600 && typeof transcribe === 'boolean','Use a camera take with sound up to ten minutes.');
+          check(!analysis,'An interview scan is already running.');
+          const controller = analysis = new AbortController();
+          res.once('close', () => controller.abort());
+          try {
+            const result = await scanTake(join(location(id),'media',a.storageName),a.duration,transcribe,controller.signal);
+            json(res,200,result);
+          } finally { analysis = null; }
+          return;
         }
         if (action === 'assets' && req.method === 'POST') {
           const role = url.searchParams.get('role'), name = url.searchParams.get('name') || '';
@@ -311,7 +329,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         if (action === 'jobs' && req.method === 'POST') {
           json(res, 202, await enqueue(id)); return;
         }
-        const jobRoute = /^jobs\/([a-f0-9-]{36})\/(video|plan|captions|cancel)$/.exec(action);
+        const jobRoute = /^jobs\/([a-f0-9-]{36})\/(video|plan|captions|cancel|thumbnail)$/.exec(action);
         if (jobRoute) {
           const project = await loadProject(id), job = project.jobs.find(j => j.id === jobRoute[1]);
           if (!job) { json(res, 404, { error: 'Draft not found.' }); return; }
@@ -324,13 +342,18 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
           if (['GET', 'HEAD'].includes(req.method) && job.status === 'completed') {
             if (jobRoute[2] === 'video') await serveFile(req, res, join(location(id), 'jobs', job.id, 'draft.mp4'), 'video/mp4', url.searchParams.has('download') ? `${project.name}-${job.id.slice(0, 8)}.mp4` : undefined);
             else if (jobRoute[2] === 'plan') json(res, 200, job.plan);
-            else if (job.plan.captionsAssetId) await serveFile(req, res, join(location(id), 'jobs', job.id, 'captions.srt'), 'text/plain', 'captions.srt');
+            else if (jobRoute[2] === 'thumbnail') {
+              check(job.plan.studio,'No thumbnail for this draft.');
+              await serveFile(req,res,join(location(id),'jobs',job.id,'thumbnail.png'),'image/png','cover.png');
+            }
+            else if (job.plan.captionsAssetId || job.plan.interview?.captions) await serveFile(req, res, join(location(id), 'jobs', job.id, 'captions.srt'), 'text/plain', 'captions.srt');
             else json(res, 404, { error: 'No captions were supplied for this draft.' });
             return;
           }
         }
       }
       const staticFiles = {
+        '/interview.mjs': ['../lib/interview.mjs','text/javascript'], '/interview.js': ['interview.js','text/javascript'],
         '/studio': ['studio.html', 'text/html; charset=utf-8'], '/studio.css': ['studio.css', 'text/css'],
         '/studio.js': ['studio.js', 'text/javascript'], '/series.mjs': ['../lib/series.mjs', 'text/javascript'],
         '/series-draw.mjs': ['../lib/series-draw.mjs', 'text/javascript'], '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
@@ -347,7 +370,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
   });
   server.requestTimeout = 0; server.timeout = 0;
   return { server, tools, async close() {
-    closing = true; active?.controller.abort();
+    closing = true; analysis?.abort(); active?.controller.abort();
     for (const item of queue.splice(0)) if (!item.plan.studio) await mutate(item.projectId, p => Object.assign(p.jobs.find(j => j.id === item.jobId), { status: 'failed', stage: 'Interrupted', error: 'The editor stopped. Generate a new draft to retry.' }));
     await pumping; server.closeAllConnections(); await new Promise(resolveClose => server.close(resolveClose));
   } };

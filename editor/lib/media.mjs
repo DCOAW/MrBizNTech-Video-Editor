@@ -1,3 +1,4 @@
+import { srt } from './interview.mjs';
 import { studioTrack, thumbnail } from './series-render.mjs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
@@ -148,8 +149,13 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     const scale = plan.settings.framing === 'cover'
       ? `scale=${plan.width}:${plan.height}:force_original_aspect_ratio=increase,crop=${plan.width}:${plan.height}`
       : `scale=${plan.width}:${plan.height}:force_original_aspect_ratio=decrease,pad=${plan.width}:${plan.height}:(ow-iw)/2:(oh-ih)/2:color=black`;
-    const filters = `[0:v]setpts=PTS-STARTPTS,fps=30,${scale},setsar=1,settb=AVTB,format=yuv420p[v];` +
-      `[${asset.hasAudio ? '0:a' : '1:a'}]asetpts=PTS-STARTPTS,aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration=${d}[a]`;
+    // At 48 kHz exactly 1600 samples belong to one 30 fps video frame.
+    // Drop identical frame indices on both streams before scaling or mixing.
+    const skip = plan.interview?.cuts.map(({a,b}) => `between(n,${a},${b-1})`).join('+');
+    const videoCut = skip ? `select='not(${skip})',setpts=N/(30*TB),` : '';
+    const audioCut = skip ? `asetnsamples=n=1600:p=1,aselect='not(${skip})',asetpts=N/SR/TB,` : '';
+    const filters = `[0:v]setpts=PTS-STARTPTS,fps=30,${videoCut}${scale},setsar=1,settb=AVTB,format=yuv420p[v];` +
+      `[${asset.hasAudio ? '0:a' : '1:a'}]asetpts=PTS-STARTPTS,aresample=48000,${audioCut}aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration=${d}[a]`;
     args.push('-filter_complex', filters, '-map', '[v]', '-map', '[a]', '-t', d, '-c:v', 'libx264', '-preset', 'ultrafast',
       '-crf', '20', '-threads', '2', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', join(dir, `segment-${i}.mp4`));
     await run('ffmpeg', args, { signal, timeout: 3600_000 });
@@ -234,7 +240,12 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     await mkdir(layerDir, { recursive:true });
     try {
       await studioTrack(plan, layerDir, source, signal, onUpdate);
-      await writeFile(join(dir, 'thumbnail.png'), await thumbnail(studio, settings.aspect, plan.width, plan.height, source));
+      if (plan.interview) {
+        await run('ffmpeg',[...ff,'-i',assembled,'-frames:v','1','-threads','1',join(dir,'cover.png')],{signal});
+        if (plan.interview.captions) await writeFile(join(dir,'captions.srt'),srt(studio.episode.cues));
+      }
+      await writeFile(join(dir, 'thumbnail.png'), await thumbnail(studio, settings.aspect, plan.width, plan.height, source,
+        plan.interview ? await readFile(join(dir,'cover.png')) : null));
     } catch (error) {
       await rm(layerDir, { recursive:true, force:true });
       throw error;

@@ -1,3 +1,4 @@
+import { interviewPanel, streetAction } from './interview.js';
 import { clearStylePreview, designerMarkup, refreshStylePreview } from './overlay-designer.js';
 
 let designerIndex = 0;
@@ -25,7 +26,7 @@ async function saveNow() {
   const overlays = state.project.settings.overlays ?? [];
   const invalid = overlays.findIndex(({ text }) => text.split(/\r\n|[\n\r\u2028\u2029]/).length > 3 || [...text].length > 140);
   if (invalid >= 0) throw new Error(`Overlay ${invalid + 1} exceeds the limit. Use up to 3 lines and 140 characters total.`);
-  const payload = JSON.stringify({ clips: state.project.clips, settings: { ...state.project.settings, overlays: overlays.filter(item => item.text.trim()) } });
+  const payload = JSON.stringify({ interview:state.project.interview, clips: state.project.clips, settings: { ...state.project.settings, overlays: overlays.filter(item => item.text.trim()) } });
   $('#save-status').textContent = 'Saving…';
   saveChain = saveChain.catch(() => {}).then(() => api(`/api/projects/${id}`, { method: 'PATCH', body: payload }));
   await saveChain;
@@ -118,6 +119,7 @@ function renderFootage() {
       return `<article class="clip" draggable="true" data-index="${i}"><span class="clip-number" title="Drag to reorder">${String(i + 1).padStart(2, '0')}</span><img src="${assetURL(a.id)}/thumbnail" alt="" loading="lazy"><div class="clip-name"><strong>${escape(a.name)}</strong><small>${duration(a.duration)} · ${a.width} × ${a.height} · ${a.hasAudio ? 'With audio' : 'Silent'}</small></div><div class="clip-trims"><label>IN / SEC<input type="number" min="0" step="0.1" max="${a.duration}" value="${Number(clip.inSeconds.toFixed(3))}" data-trim="inSeconds" data-index="${i}" aria-label="Clip ${i + 1} start seconds"></label><label>OUT / SEC<input type="number" min="0.25" step="0.1" max="${a.duration}" value="${Number(clip.outSeconds.toFixed(3))}" data-trim="outSeconds" data-index="${i}" aria-label="Clip ${i + 1} end seconds"></label></div><div class="clip-actions"><button class="icon-button" data-action="preview" data-id="${a.id}" aria-label="Preview clip ${i + 1}" title="Preview">▷</button><button class="icon-button" data-action="up" data-index="${i}" aria-label="Move clip ${i + 1} up" title="Move up">↑</button><button class="icon-button" data-action="down" data-index="${i}" aria-label="Move clip ${i + 1} down" title="Move down">↓</button><button class="icon-button" data-action="remove" data-index="${i}" aria-label="Remove clip ${i + 1} from sequence" title="Remove from sequence">×</button></div></article>`;
     }).join('') : '<div class="sequence-empty">Your sequence is a blank canvas.<br>Upload a few clips to get started.</div>'}</div>
     ${unused.length ? `<details class="source-shelf"><summary>${unused.length} source file(s) outside this sequence</summary>${unused.map(a => `<button class="secondary" data-action="restore" data-id="${a.id}">＋ ${escape(a.name)}</button>`).join('')}</details>` : ''}
+    ${interviewPanel(p,escape)}
     ${brollPanel(p)}
     ${footer('Drag clips or use the arrows. Removing a clip keeps its source file.', 'Add sound', 1)}`;
 }
@@ -156,10 +158,13 @@ function updateStylePreview(animate = false) {
   const settings = state.project.settings;
   refreshStylePreview(panel, panel && settings.overlays[Number(panel.dataset.index)], settings, state.token, animate);
 }
+function street(action, button, file) {
+  return streetAction(action,{p:state.project, button, file, api, saveNow, setBusy, notify, changed, renderFootage});
+}
 function renderEdit() {
   const s = state.project.settings;
   const selectField = (key, label, options, hint = '') => `<label class="field">${label}<select data-setting="${key}">${options.map(([value, name]) => `<option value="${value}"${selected(s[key], value)}>${name}</option>`).join('')}</select>${hint ? `<span class="field-hint">${hint}</span>` : ''}</label>`;
-  $('#screen').innerHTML = `<div class="section-heading"><div><h2>Make it feel like you.</h2><p class="description">Set the pace, choose the frame, and shape the joins.</p></div><span class="tag">STEP 03 / EDIT</span></div><div class="edit-layout"><div><div class="panel"><div class="eyebrow">THE FOUNDATIONS</div><div class="form-grid">
+  $('#screen').innerHTML = `<div class="section-heading"><div><h2>Make it feel like you.</h2><p class="description">Set the pace, choose the frame, and shape the joins.</p></div><span class="tag">STEP 03 / EDIT</span></div>${state.project.interview?.enabled ? '<p class="plan-note">Street interview is on. Uses clean cuts, guest audio and interview captions. Manage cuts and titles under Footage.</p>' : ''}<div class="edit-layout"><div><div class="panel"><div class="eyebrow">THE FOUNDATIONS</div><div class="form-grid">
     ${selectField('mode', 'Assembly mode', [['join', 'Join selected clips'], ['voiceover', 'Fit voiceover'], ['target', 'Fit target length']], 'Fit modes trim each clip proportionally, in order. They do not pick highlights automatically.')}
     <label class="field">Target length / seconds<input type="number" min="1" max="7200" step="0.1" value="${s.targetSeconds}" data-setting="targetSeconds"><span class="field-hint">Used only in Fit target length mode.</span></label>
     ${selectField('aspect', 'Output frame', [['vertical', 'Vertical · 9:16'], ['landscape', 'Landscape · 16:9'], ['square', 'Square · 1:1'], ['portrait', 'Portrait · 4:5']])}
@@ -183,7 +188,7 @@ function renderEdit() {
 function renderPlan() {
   const el = $('#plan-panel'); if (!el) return;
   const p = state.plan;
-  el.innerHTML = `<div class="eyebrow">BEFORE THE FIRST CUT</div><h3>Your edit at a glance.</h3>${p ? `<div class="plan-metrics"><div class="plan-metric"><strong>${duration(p.duration)}</strong><small>PLANNED LENGTH</small></div><div class="plan-metric"><strong>${p.segments.length}</strong><small>CLIPS IN ORDER</small></div></div><div class="plan-list"><div><span>Canvas</span><span>${p.width} × ${p.height}</span></div><div><span>Transitions</span><span>${escape(p.settings.transition)}${p.transitionSeconds ? ` / ${p.transitionSeconds.toFixed(2)}s` : ''}</span></div><div><span>Voiceover</span><span>${p.voiceAssetId ? 'Included' : 'None'}</span></div><div><span>Music</span><span>${p.musicAssetId ? 'Included' : 'None'}</span></div><div><span>Captions</span><span>${p.captionsAssetId ? 'Supplied SRT' : 'None'}</span></div></div>${p.studio ? `<p class="plan-note">${escape(p.studio.campaign.name)} · Episode ${p.studio.episode.number} · ${p.studio.scenes.length} branded segments · ${p.studio.episode.effects.length} sound effects</p>` : ''}${(p.broll ?? []).map(cut => `<p class="plan-note">B-roll · ${cut.auto ? 'Auto' : 'Manual'} · ${cut.start.toFixed(2)}–${cut.end.toFixed(2)}s<br>${escape(cut.name)}</p>`).join('')}${(p.overlays ?? []).map(item => `<p class="plan-note"><span class="overlay-lines">${escape(item.lines.join('\n'))}</span> ${duration(item.start)}–${duration(item.end)} · ${escape(item.style)} (${escape(item.font.split(':')[0])})</p>`).join('')}${p.appliedInstructions.map(n => `<p class="plan-note">${escape(n)}</p>`).join('')}${p.notes.map(n => `<p class="plan-note">${escape(n)}</p>`).join('')}` : '<div class="plan-empty">Check the timing, track choices and transition settings before generating a draft.</div>'}<button class="secondary" data-action="plan">${p ? 'Refresh' : 'Preview'} edit plan ↗</button>`;
+  el.innerHTML = `<div class="eyebrow">BEFORE THE FIRST CUT</div><h3>Your edit at a glance.</h3>${p ? `<div class="plan-metrics"><div class="plan-metric"><strong>${duration(p.duration)}</strong><small>PLANNED LENGTH</small></div><div class="plan-metric"><strong>${p.segments.length}</strong><small>CLIPS IN ORDER</small></div></div><div class="plan-list"><div><span>Canvas</span><span>${p.width} × ${p.height}</span></div><div><span>Transitions</span><span>${escape(p.settings.transition)}${p.transitionSeconds ? ` / ${p.transitionSeconds.toFixed(2)}s` : ''}</span></div><div><span>Voiceover</span><span>${p.voiceAssetId ? 'Included' : 'None'}</span></div><div><span>Music</span><span>${p.musicAssetId ? 'Included' : 'None'}</span></div><div><span>Captions</span><span>${p.interview?.captions ? 'Interview' : p.captionsAssetId ? 'Supplied SRT' : 'None'}</span></div></div>${p.studio && !p.interview ? `<p class="plan-note">${escape(p.studio.campaign.name)} · Episode ${p.studio.episode.number} · ${p.studio.scenes.length} branded segments · ${p.studio.episode.effects.length} sound effects</p>` : ''}${(p.broll ?? []).map(cut => `<p class="plan-note">B-roll · ${cut.auto ? 'Auto' : 'Manual'} · ${cut.start.toFixed(2)}–${cut.end.toFixed(2)}s<br>${escape(cut.name)}</p>`).join('')}${(p.overlays ?? []).map(item => `<p class="plan-note"><span class="overlay-lines">${escape(item.lines.join('\n'))}</span> ${duration(item.start)}–${duration(item.end)} · ${escape(item.style)} (${escape(item.font.split(':')[0])})</p>`).join('')}${p.appliedInstructions.map(n => `<p class="plan-note">${escape(n)}</p>`).join('')}${p.notes.map(n => `<p class="plan-note">${escape(n)}</p>`).join('')}` : '<div class="plan-empty">Check the timing, track choices and transition settings before generating a draft.</div>'}<button class="secondary" data-action="plan">${p ? 'Refresh' : 'Preview'} edit plan ↗</button>`;
 }
 function renderReview(force = false) {
   if (state.step !== 3 || !$('#screen')) return;
@@ -196,7 +201,7 @@ function renderReview(force = false) {
   else if (job.status === 'completed') content = `<video src="/api/projects/${state.project.id}/jobs/${job.id}/video" controls playsinline preload="metadata" aria-label="Rendered video draft"></video>`;
   else if (['queued', 'running'].includes(job.status)) content = `<div class="render-symbol">↗</div><h3>${escape(job.stage)}</h3><p>Your settings are saved for this version. Keep the editor server running until the render finishes.</p><progress max="100" value="${Math.round((job.progress || 0) * 100)}" aria-label="Render progress"></progress><p>${Math.round((job.progress || 0) * 100)}% · ${job.status === 'queued' ? 'Waiting for the render worker' : 'Building your draft'}</p><button class="secondary" data-action="cancel-render" data-id="${job.id}">Cancel render</button>`;
   else content = `<div class="render-symbol">${job.status === 'cancelled' ? 'Ⅱ' : '!'}</div><h3>${escape(job.stage)}</h3><p class="${job.status === 'failed' ? 'error-text' : 'muted'}">${job.status === 'failed' ? 'The draft could not finish. Check the details, adjust the project and try again.' : 'Your source files and existing versions are still available.'}</p>${job.error ? `<details class="error-details"><summary>Render details</summary><pre>${escape(job.error)}</pre></details>` : ''}<button class="primary" data-step="2">Return to edit →</button>`;
-  $('#screen').innerHTML = `<div class="section-heading"><div><h2>The story, coming together.</h2><p class="description">Watch the draft. Check the sound. Make it yours.</p></div><span class="tag">STEP 04 / REVIEW</span></div><div class="review-layout"><div><div class="review-player ${job?.status === 'completed' ? 'playable' : ''}">${content}</div>${job?.status === 'completed' ? `<div class="review-actions"><a class="primary" href="/api/projects/${state.project.id}/jobs/${job.id}/video?download">Download MP4 ↓</a><button class="secondary" data-step="2">Revise edit</button>${job.plan.captionsAssetId ? `<a class="secondary" href="/api/projects/${state.project.id}/jobs/${job.id}/captions?download">Caption file ↓</a>` : ''}</div><p class="muted">${duration(job.output.duration)} · ${job.output.width} × ${job.output.height} · Check speech, transitions and framing before sharing.</p>` : ''}</div><aside class="versions"><h3>DRAFT HISTORY / ${jobs.length}</h3>${[...jobs].reverse().map((j, reverseIndex) => `<button class="version ${job?.id === j.id ? 'active' : ''}" data-action="version" data-id="${j.id}"><span class="job-state">${escape(j.status)}</span><strong>Version ${jobs.length - reverseIndex}</strong><small>${escape(new Date(j.createdAt).toLocaleString())}</small><small>${j.plan ? duration(j.plan.duration)+' · '+escape(j.plan.settings.aspect) : 'Check episode settings'}</small></button>`).join('') || '<p class="muted">Each render creates a new version.</p>'}</aside></div>${footer('Change a track or setting to make another version. Earlier drafts stay available.', 'Back to footage', 0)}`;
+  $('#screen').innerHTML = `<div class="section-heading"><div><h2>The story, coming together.</h2><p class="description">Watch the draft. Check the sound. Make it yours.</p></div><span class="tag">STEP 04 / REVIEW</span></div><div class="review-layout"><div><div class="review-player ${job?.status === 'completed' ? 'playable' : ''}">${content}</div>${job?.status === 'completed' ? `<div class="review-actions"><a class="primary" href="/api/projects/${state.project.id}/jobs/${job.id}/video?download">Download MP4 ↓</a><button class="secondary" data-step="2">Revise edit</button>${job.plan.interview ? `<a class="secondary" href="/api/projects/${state.project.id}/jobs/${job.id}/thumbnail">Cover PNG ↓</a>` : ''}${job.plan.captionsAssetId || job.plan.interview?.captions ? `<a class="secondary" href="/api/projects/${state.project.id}/jobs/${job.id}/captions?download">Caption file ↓</a>` : ''}</div><p class="muted">${duration(job.output.duration)} · ${job.output.width} × ${job.output.height} · Check speech, transitions and framing before sharing.</p>` : ''}</div><aside class="versions"><h3>DRAFT HISTORY / ${jobs.length}</h3>${[...jobs].reverse().map((j, reverseIndex) => `<button class="version ${job?.id === j.id ? 'active' : ''}" data-action="version" data-id="${j.id}"><span class="job-state">${escape(j.status)}</span><strong>Version ${jobs.length - reverseIndex}</strong><small>${escape(new Date(j.createdAt).toLocaleString())}</small><small>${j.plan ? duration(j.plan.duration)+' · '+escape(j.plan.settings.aspect) : 'Check episode settings'}</small></button>`).join('') || '<p class="muted">Each render creates a new version.</p>'}</aside></div>${footer('Change a track or setting to make another version. Earlier drafts stay available.', 'Back to footage', 0)}`;
   setBusy(state.busy);
 }
 async function previewPlan() { await saveNow(); state.plan = await api(`/api/projects/${state.project.id}/plan`, { method: 'POST' }); renderPlan(); return state.plan; }
@@ -251,6 +256,7 @@ $('#source-dialog').addEventListener('close', () => { $('#source-video').pause()
 $('#main').addEventListener('click', async e => {
   const button = e.target.closest('button'); if (!button || state.busy) return;
   try {
+    if (button.dataset.street) { await street(button.dataset.street,button); return; }
     if (button.dataset.step !== undefined) { state.step = Number(button.dataset.step); reviewSignature = ''; render(); return; }
     if (button.dataset.template) {
       designerIndex = Number(button.dataset.index);
@@ -331,6 +337,32 @@ $('#main').addEventListener('toggle', e => {
   else if (!document.querySelector('.overlay-designer[open]')) { designerIndex = -1; clearStylePreview(); }
 }, true);
 $('#main').addEventListener('input', e => {
+  if (state.busy) return;
+  const { quick, cut, word } = e.target.dataset;
+  const i = state.project.interview;
+  if (quick || cut || word !== undefined) {
+    if (word !== undefined) {
+      if (!e.target.value.trim()) return;
+      i.words[Number(word)].text = e.target.value;
+    } else if (quick) {
+      i[quick] = e.target.type === 'checkbox' ? e.target.checked : quick === 'threshold' ? Number(e.target.value) : e.target.value;
+    } else {
+      if (e.target.checked) {
+        if (!(cut.startsWith('word-') ? i.fillers : i.pauses)) {
+          e.target.checked = false;
+          notify('Enable this type of cut above before selecting individual cuts.'); return;
+        }
+        i.kept = i.kept.filter(k=>k!==cut);
+      } else i.kept.push(cut);
+    }
+    changed();
+    if (cut || ['fillers','pauses','threshold','captions'].includes(quick)) {
+      const top = $('.street-list')?.scrollTop;
+      renderFootage();
+      if (top && $('.street-list')) $('.street-list').scrollTop = top;
+    }
+    return;
+  }
   const field = e.target.dataset.broll;
   if (field && !state.busy) {
     const settings = state.project.settings;
@@ -370,8 +402,23 @@ $('#main').addEventListener('input', e => {
   if (key.endsWith('AssetId') && state.step === 1) renderSound();
 });
 $('#main').addEventListener('change', e => {
+  if (e.target.id === 'street-file') {
+    if (e.target.files.length) street('load',null,e.target.files[0]).catch(err=>notify(err.message,true));
+    return;
+  }
+  if (e.target.dataset.word !== undefined) {
+    const n = e.target.dataset.word;
+    if (!e.target.value.trim()) e.target.value = state.project.interview.words[Number(n)].text;
+    const next = document.createElement('template');
+    next.innerHTML = interviewPanel(state.project,escape);
+    for (const selector of ['.street-results strong','.cut-choices']) {
+      const update = next.content.querySelector(selector);
+      if (update) $(selector).replaceWith(update);
+    }
+    return;
+  }
   if (e.target.type === 'file') { upload([...e.target.files], e.target.dataset.role).catch(error => { setBusy(false); notify(error.message, true); }); return; }
-  if (e.target.dataset.trim) { state.project.clips[Number(e.target.dataset.index)][e.target.dataset.trim] = Number(e.target.value); changed(); }
+  if (e.target.dataset.trim) { state.project.clips[Number(e.target.dataset.index)][e.target.dataset.trim] = Number(e.target.value); changed(); if (state.project.interview?.enabled) renderFootage(); }
 });
 $('#main').addEventListener('dragstart', e => { const clip = e.target.closest('.clip'); if (clip && !state.busy) { e.dataTransfer.setData('text/x-clip-index', clip.dataset.index); clip.classList.add('dragging'); } });
 $('#main').addEventListener('dragend', e => e.target.closest('.clip')?.classList.remove('dragging'));

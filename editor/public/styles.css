@@ -76,3 +76,16 @@ textarea[data-overlay="text"] { min-height: 0; }
 }
 #series-link { display:block; text-align:center; margin-top:12px; text-decoration:none; }
 .project-header { flex-wrap:wrap; gap:12px; }
+
+.street { margin: 22px 0; }
+.street-fields,.street-actions { display:flex; flex-wrap:wrap; gap:12px; margin:16px 0; align-items:center; }
+.street-fields .field { flex:1 1 220px; min-width:0; }
+.street-actions,.street-results { font-size:14px; }
+.street input[type=checkbox] { width:auto; accent-color:var(--accent); }
+.street select { background:var(--raised); color:var(--text); padding:6px; border:1px solid var(--border); border-radius:8px; }
+.street-results { padding:16px; border-radius:12px; background:var(--bg); }
+.street-results strong { color:var(--accent); }
+.street-results summary { cursor:pointer; padding:10px 0; }
+.street-list { max-height:260px; overflow:auto; }
+.street-list > div,.street-list > label.field { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 0; border-top:1px solid var(--border); }
+.street-list input[data-word] { width:70%; }

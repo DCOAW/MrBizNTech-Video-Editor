@@ -174,7 +174,7 @@ function planBroll(settings, assets, duration) {
   }));
 }
 
-export function buildPlan(project) {
+export function buildPlan(project, interviewFrames) {
   const { settings: s, applied, notes } = interpretDirections(project.settings);
   const assets = new Map(project.assets.map(a => [a.id, a]));
   const track = (id, role) => {
@@ -234,6 +234,12 @@ export function buildPlan(project) {
       const extra = Math.max(0, Math.min(remaining, capacity));
       segments[i].duration += extra / 30; segments[i].sourceEnd = segments[i].sourceStart + segments[i].duration; remaining -= extra;
     }
+  }
+  if (interviewFrames != null) {
+    if (n !== 1 || target || interviewFrames < 8 || !s.originalVolume)
+      throw new Error('Interview mode needs one audible take, Join mode and at least 0.27 seconds after cuts.');
+    // Preserve the source range. The selected frames occupy less timeline time.
+    segments[0].duration = interviewFrames / 30;
   }
   const duration = segments.reduce((sum, c) => sum + c.duration, 0) - transition * (n - 1);
   if (duration > 7200) throw new Error('This version supports renders up to two hours. Split this project into shorter edits.');

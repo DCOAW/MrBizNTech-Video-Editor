@@ -1,3 +1,4 @@
+import { interviewEdit, validateInterview } from './interview.mjs';
 import { fonts } from './overlay-design.mjs';
 import { palette, positions, formats, styles, motions, easings, names, resolveBrand, compileScenes, newKit, newEpisode } from './series.mjs';
 import { buildPlan } from './plan.mjs';
@@ -64,8 +65,38 @@ export function validateEpisode(e, store) {
 // Resolve a fresh copy at queue time. Later kit edits never change a queued job.
 export function prepare(p, store) {
   const snapshot = structuredClone({ assets: p.assets, clips: p.clips, settings: p.settings });
-  if (!p.episode) return { plan: buildPlan(snapshot), snapshot };
-  const studio = validateEpisode(p.episode, store);
+  const quick = p.interview?.enabled ? validateInterview(p.interview,p.assets) : null;
+  if (!p.episode && !quick) return { plan: buildPlan(snapshot), snapshot };
+  const studio = p.episode ? structuredClone(validateEpisode(p.episode, store)) : {
+    brand:newKit(), episode:newEpisode('',1), campaign:{ name:'Street interview', credit:'' }
+  };
+  let edit;
+  if (quick) {
+    const [clip] = p.clips;
+    check(p.clips.length === 1 && clip.assetId === quick.assetId,'Use the original interview take alone, or turn off Street interview in Footage.');
+    edit = interviewEdit(quick,clip);
+    check(edit.cuts.length <= 250,'Select at most 250 cuts per interview.');
+    check(!quick.captions || edit.cues.length,'Import word timestamps or transcribe the take, or turn off interview captions.');
+    const {brand:b,episode:e} = studio;
+    e.cues = edit.cues;
+    e.useTransition = false;
+    e.title = quick.title;
+    e.cta = quick.cta;
+    e.style = p.episode?.style ?? 'Impact Story';
+    snapshot.settings.mode = 'join';
+    snapshot.settings.transition = 'cut';
+    snapshot.settings.captionsAssetId = null;
+    for (const t of Object.values(b.templates)) t.enabled = false;
+    const set = (kind,on,position,motion,size) => Object.assign(b.templates[kind],{
+      enabled:on, position, motion, size, text:'', start:0, anchors:{}, opacity:1, speed:.2
+    });
+    set('title',!!quick.title.trim(),'top','still',.91);
+    set('captions',quick.captions,'bottom','still',1.05);
+    set('outro',!!quick.cta.trim(),'top','rise',.81);
+    const total = edit.frames/30;
+    b.templates.title.duration = Math.min(2.4,total*(quick.cta.trim()? .5:1));
+    b.templates.outro.duration = Math.min(3,total-(quick.title.trim()? b.templates.title.duration:0));
+  }
   const { episode: e, brand } = studio, s = snapshot.settings;
   if (e.useTransition) {
     s.transition = brand.transition;
@@ -88,7 +119,7 @@ export function prepare(p, store) {
     check(cue, 'No matching transcript segment for B-roll ' + (r.index + 1) + '.');
     cut.start = cue.start + r.offset;
   }
-  const plan = buildPlan(snapshot);
+  const plan = buildPlan(snapshot, edit?.frames);
   check(e.effects.every(f => f.start < plan.duration), 'Sound effect starts after the edit.');
   check(!e.cues.length || e.cues.at(-1).end <= plan.duration + 0.001, 'Caption ends after the edit.');
   if (brand.templates.captions.enabled && e.cues.length) plan.captionsAssetId = null;
@@ -97,6 +128,11 @@ export function prepare(p, store) {
     if (t.enabled && !scenes.some(s => s.kind === key) && !['captions','transition','outro'].includes(key)) {
       plan.notes.push(names[key]+' has no visible segment. Check text and timing.');
     }
+  }
+  if (quick) {
+    for (const scene of scenes) if (scene.kind === 'title' || scene.kind === 'outro') scene.detail = '';
+    plan.interview = { cuts:edit.cuts, saved:edit.saved / 30, captions:quick.captions };
+    plan.notes.push('Street interview · '+edit.cuts.length+' cuts · '+(edit.saved/30).toFixed(2)+'s removed. Music, B-roll and manual overlays use the edited timeline.');
   }
   plan.studio = { ...studio, scenes };
   return { snapshot, plan };
