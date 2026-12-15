@@ -15,6 +15,7 @@ Install Node.js 22+ and FFmpeg (which includes ffprobe). With
 brew install node ffmpeg
 git clone https://github.com/DCOAW/MrBizNTech-Video-Editor.git
 cd MrBizNTech-Video-Editor
+npm ci --omit=dev
 npm run editor:check
 npm start
 ```
@@ -25,9 +26,11 @@ browser at **http://localhost:4173**; open that address manually if needed.
 Keep Terminal open while editing or rendering. Stop with Ctrl+C. Restart with
 the same command to return to your saved projects.
 
-The browser editor uses Node's built-in modules. `npm ci` is not required just
-to launch it. Install dependencies with `npm ci` for the original kit's
-HyperFrames editing, rendering, Playwright and development checks.
+For [Series Studio](SERIES-STUDIO.md), run `npm ci --omit=dev` once from this
+folder after updating. This installs the local canvas renderer. Use `npm ci`
+instead if you also use HyperFrames, Playwright or development tools. Existing
+single-project editing still launches without the studio dependency.
+Run `npm run editor:check` to inspect FFmpeg filters and installed fonts.
 
 Optional Finder launcher: double-click `scripts/Start-Editor.command`. If it is
 not executable, run `chmod +x scripts/Start-Editor.command` first. If Terminal
@@ -65,8 +68,8 @@ outputs before deleting a codespace; private media is deliberately not in Git.
    bed under the audible speech mix. Short music tracks loop and fade at the
    beginning/end. Previously uploaded tracks can be selected again.
 4. **Edit:** choose an assembly mode, output frame, framing, transition and quality.
-   Draft outputs are 540×960 / 960×540 / 540×540; Full HD outputs are
-   1080×1920 / 1920×1080 / 1080×1080, all at 30fps.
+   Draft outputs are 540×960 / 960×540 / 540×540 / 544×680. Full HD outputs are
+   1080×1920 / 1920×1080 / 1080×1080 / 1080×1350, all at 30fps.
 5. **Preview edit plan:** check the planned length, tracks, applied notes and
    warnings before rendering. Transition overlap shortens a joined sequence.
 6. **Generate draft:** watch actual render stages and progress. One worker runs
@@ -140,8 +143,9 @@ Its audio is muted. Main sound, voiceover, music and runtime stay intact.
 - Intermediate normalized clips are kept per version for troubleshooting.
   Back up `.editor-data/` with the editor stopped. It includes both private media
   and saved projects. Keep the folder intact when moving it to another computer.
-- A stopped/restarted server marks unfinished renders as interrupted. Uploaded
-  files and completed outputs remain available. Generate a new draft to retry.
+- On restart, unfinished regular drafts are marked interrupted. Generate a new
+  draft to retry. Series Studio jobs restart from their frozen input settings.
+  Uploaded files and completed outputs remain available.
 - Port in use: `PORT=4174 npm start`. For a different data location, set
   `EDITOR_DATA_DIR` to an absolute path before launch. To change the file limit,
   set `EDITOR_MAX_UPLOAD_GB` to a positive number before launch.

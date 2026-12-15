@@ -18,7 +18,7 @@ function number(value, name, min, max) {
 export function validateSettings(input = {}) {
   const s = { ...defaults };
   for (const key of Object.keys(defaults)) if (Object.hasOwn(input, key)) s[key] = input[key];
-  for (const [key, values] of Object.entries({ aspect: ['vertical', 'landscape', 'square'], quality: ['draft', 'final'],
+  for (const [key, values] of Object.entries({ aspect: ['vertical', 'landscape', 'square', 'portrait'], quality: ['draft', 'final'],
     framing: ['contain', 'cover'], mode: ['join', 'voiceover', 'target'], transition: ['cut', 'fade', 'dissolve', 'wipeleft', 'slideleft'] })) {
     if (!values.includes(s[key])) throw new Error(`Unsupported ${key}.`);
   }
@@ -106,8 +106,8 @@ function overlayLines(text) {
 }
 
 export function outputDimensions({ aspect, quality }) {
-  const size = quality === 'final' ? 1080 : 540;
-  return aspect === 'vertical' ? [size, size * 16 / 9] : aspect === 'landscape' ? [size * 16 / 9, size] : [size, size];
+  const size = quality === 'final' ? 1080 : aspect === 'portrait' ? 544 : 540;
+  return aspect === 'vertical' ? [size, size * 16 / 9] : aspect === 'landscape' ? [size * 16 / 9, size] : aspect === 'portrait' ? [size, size * 1.25] : [size, size];
 }
 
 export function planOverlay(overlay) {

@@ -9,8 +9,9 @@
     "editor": "node editor/server.mjs",
     "dev": "node --watch editor/server.mjs",
     "editor:check": "node editor/server.mjs --check",
-    "test:editor": "node --test tests/editor.test.mjs tests/editor-media.test.mjs",
+    "test:editor": "node --test tests/editor.test.mjs tests/editor-media.test.mjs tests/series.test.mjs",
     "test:editor-ui": "node scripts/test-editor-ui.mjs",
+    "test:studio-ui": "node scripts/test-studio-ui.mjs",
     "transcribe": "node scripts/transcribe-elevenlabs.mjs",
     "validate-beats": "node scripts/validate-beat-sync.mjs",
     "preflight": "node scripts/preflight.mjs",
@@ -32,8 +33,11 @@
     "node": ">=22"
   },
   "devDependencies": {
-    "hyperframes": "0.7.109",
     "gsap": "3.14.2",
+    "hyperframes": "0.7.109",
     "playwright": "^1.59.1"
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "1.2.1"
   }
 }

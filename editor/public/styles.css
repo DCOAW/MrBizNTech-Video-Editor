@@ -74,3 +74,5 @@ textarea[data-overlay="text"] { min-height: 0; }
   .broll-fields { grid-template-columns: repeat(2,minmax(0,1fr)); }
   .broll-schedule .field:first-child { max-width: none; flex-basis: 100%; }
 }
+#series-link { display:block; text-align:center; margin-top:12px; text-decoration:none; }
+.project-header { flex-wrap:wrap; gap:12px; }
