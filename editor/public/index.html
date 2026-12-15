@@ -23,6 +23,18 @@
     </div>
   </div>
   <dialog id="project-dialog"><form id="project-form"><div class="eyebrow">A NEW STORY STARTS HERE</div><h2>Name your project.</h2><p>You can add footage, music and narration as you go.</p><label>Project name<input id="project-name" name="name" maxlength="100" placeholder="A day building new worlds" required autocomplete="off"></label><div class="dialog-actions"><button type="button" class="secondary" id="close-dialog">Cancel</button><button class="primary" type="submit">Create project ↗</button></div></form></dialog>
+  <dialog id="delete-dialog" aria-labelledby="delete-heading" aria-describedby="delete-summary delete-warning">
+    <div class="eyebrow">YOUR WORKSPACE</div>
+    <h2 id="delete-heading">Permanently delete “<span id="delete-name"></span>”?</h2>
+    <p id="delete-summary"></p>
+    <p id="delete-warning">This removes the project’s uploaded copies, edits, transcripts, thumbnails and all rendered versions. You can’t undo this.</p>
+    <p>Original files outside the editor, downloaded exports and shared brand assets will stay intact.</p>
+    <p id="delete-error" role="alert" hidden></p>
+    <div class="dialog-actions">
+      <button type="button" class="secondary" id="keep-project" autofocus>Cancel</button>
+      <button type="button" class="primary" id="confirm-delete">Delete permanently</button>
+    </div>
+  </dialog>
   <dialog id="source-dialog"><button id="close-source" class="secondary">Close preview ×</button><h2 id="source-name"></h2><video id="source-video" controls playsinline></video><p class="muted">Source preview. Your original file is unchanged.</p></dialog>
   <div id="toast" role="status" aria-live="polite" hidden></div>
 </body>

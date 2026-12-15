@@ -35,7 +35,19 @@ async function saveNow() {
 async function refreshProjects() { state.projects = (await api('/api/projects')).projects; renderSidebar(); }
 function renderSidebar() {
   $('#project-count').textContent = state.projects.length;
-  $('#projects').innerHTML = state.projects.length ? state.projects.map(p => `<button class="project-link ${state.project?.id === p.id ? 'active' : ''}" data-project="${p.id}" ${state.busy ? 'disabled' : ''}><strong>${escape(p.name)}</strong><small>${p.clips} clip${p.clips === 1 ? '' : 's'} · ${p.latestJob ? escape(p.latestJob.status) : 'In progress'}</small></button>`).join('') : '<p class="empty-projects">Your next story starts<br>with a new project.</p>';
+  const disabled = state.busy ? 'disabled' : '';
+  $('#projects').innerHTML = state.projects.length ? state.projects.map(p => `
+    <div class="project-row">
+      <button class="project-link ${state.project?.id === p.id ? 'active' : ''}" data-project="${p.id}" ${disabled}>
+        <strong>${escape(p.name)}</strong>
+        <small>${p.clips} clip${p.clips === 1 ? '' : 's'} · ${p.latestJob ? escape(p.latestJob.status) : 'In progress'}</small>
+      </button>
+      <button class="icon-button delete-project" data-delete="${p.id}" title="Delete project" aria-label="Delete project ${escape(p.name)}" ${disabled}>
+        <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/>
+        </svg>
+      </button>
+    </div>`).join('') : '<p class="empty-projects">Your next story starts<br>with a new project.</p>';
 }
 async function openProject(id) {
   await saveNow(); designerIndex = 0; state.project = await api(`/api/projects/${id}`); state.dirty = false; state.revision++;
@@ -249,7 +261,77 @@ $('#project-form').addEventListener('submit', async e => {
   try { await saveNow(); const p = await api('/api/projects', { method: 'POST', body: JSON.stringify({ name: $('#project-name').value }) }); $('#project-dialog').close(); $('#project-form').reset(); await refreshProjects(); await openProject(p.id); }
   catch (error) { notify(error.message, true); } finally { button.disabled = false; }
 });
-$('#projects').addEventListener('click', e => { const button = e.target.closest('[data-project]'); if (button) openProject(button.dataset.project).catch(e => notify(e.message, true)); });
+const deleteDialog = $('#delete-dialog');
+const confirmDelete = $('#confirm-delete');
+function askToDelete(p) {
+  const counts = [p.id.slice(0, 8).toUpperCase(), p.uploads+' upload'+(p.uploads === 1 ? '' : 's'),
+    p.drafts+' draft'+(p.drafts === 1 ? '' : 's')];
+  if (p.episode) counts.push('Also removes episode '+p.episode.number+' from Series Studio');
+  deleteDialog.dataset.id = p.id;
+  $('#delete-name').textContent = p.name;
+  $('#delete-summary').textContent = counts.join(' · ');
+  $('#delete-error').hidden = true;
+  deleteDialog.showModal();
+}
+$('#keep-project').addEventListener('click', () => deleteDialog.close());
+deleteDialog.addEventListener('cancel', event => { if (confirmDelete.disabled) event.preventDefault(); });
+confirmDelete.addEventListener('click', async () => {
+  const id = deleteDialog.dataset.id;
+  const current = state.project?.id === id;
+  if (state.busy || !id) return;
+  setBusy(true);
+  confirmDelete.disabled = $('#keep-project').disabled = true;
+  confirmDelete.textContent = 'Deleting…';
+  $('#delete-error').hidden = true;
+  try {
+    // The user can discard even an incomplete, unsavable edit. Finish any
+    // in-flight write first, without forcing another save of that project.
+    if (current) {
+      clearTimeout(saveTimer);
+      await saveChain.catch(() => {});
+    }
+    await api('/api/projects/'+id, { method: 'DELETE' });
+    deleteDialog.close();
+    state.projects = state.projects.filter(p => p.id !== id);
+    if (localStorage.getItem('mrbizntech-project') === id) localStorage.removeItem('mrbizntech-project');
+    if (current) {
+      state.project = state.plan = state.jobId = null;
+      state.dirty = false;
+      state.revision++;
+      state.step = 0;
+      reviewSignature = '';
+      saveChain = Promise.resolve();
+      $('#series-link').href = '/studio';
+      $('#save-status').textContent = '';
+      history.replaceState(null, '', '/');
+      render();
+    } else renderSidebar();
+    notify('Project permanently deleted.');
+  } catch (error) {
+    $('#delete-error').textContent = error.message;
+    $('#delete-error').hidden = false;
+    if (current && state.dirty) saveNow().catch(e => notify(e.message, true));
+  } finally {
+    setBusy(false);
+    confirmDelete.disabled = $('#keep-project').disabled = false;
+    confirmDelete.textContent = 'Delete permanently';
+  }
+});
+$('#projects').addEventListener('click', async e => {
+  const button = e.target.closest('button');
+  if (!button || state.busy) return;
+  if (button.dataset.delete) {
+    const p = state.projects.find(p => p.id === button.dataset.delete);
+    if (p) askToDelete(p);
+    return;
+  }
+  if (button.dataset.project) {
+    setBusy(true);
+    try { await openProject(button.dataset.project); }
+    catch (error) { notify(error.message, true); }
+    finally { setBusy(false); }
+  }
+});
 $('#cancel-upload').addEventListener('click', () => currentUpload?.abort());
 $('#close-source').addEventListener('click', () => $('#source-dialog').close());
 $('#source-dialog').addEventListener('close', () => { $('#source-video').pause(); $('#source-video').removeAttribute('src'); $('#source-video').load(); });

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createServer } from 'node:http';
 import { createReadStream, createWriteStream } from 'node:fs';
-import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { pipeline } from 'node:stream/promises';
 import { Transform } from 'node:stream';
 import { randomUUID, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -65,12 +65,14 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
   const token = randomBytes(32).toString('hex'), locks = new Map(), live = new Map(), queue = [];
   const tools = await checkTools();
   const studio = await openStudio(dataDir, atomic);
+  const deleting = new Set(), mediaWork = new Map();
   let analysis;
   let previewsRunning = 0;
   let active = null, pumping = null, closing = false;
   const location = id => { if (!uuid.test(id)) throw new Error('Invalid project id.'); return join(dataDir, id); };
   const loadProject = async id => JSON.parse(await readFile(join(location(id), 'project.json'), 'utf8'));
   const mutate = async (id, fn) => {
+    check(!deleting.has(id), 'This project is being deleted.');
     const previous = locks.get(id) ?? Promise.resolve();
     const next = previous.catch(() => {}).then(async () => {
       const project = await loadProject(id); await fn(project); project.updatedAt = new Date().toISOString();
@@ -79,6 +81,32 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
     locks.set(id, next);
     try { return await next; } finally { if (locks.get(id) === next) locks.delete(id); }
   };
+  async function deleteProject(id, res) {
+    // Claim the project before any await. Uploads and scans can hold files
+    // outside mutate(), and batch renders can start from another tab.
+    if (deleting.has(id) || locks.has(id) || mediaWork.has(id)) {
+      return json(res, 409, { error: 'This project is busy. Wait for saving, uploads or analysis to finish and try again.' });
+    }
+    const renderBusy = () => json(res, 409, { error: 'Wait for the render to finish or cancel it in Review before deleting this project.' });
+    // Let the worker continue writing job state even during a failed delete attempt.
+    if (active?.projectId === id || queue.some(item => item.projectId === id)) return renderBusy();
+    deleting.add(id);
+    try {
+      const dir = location(id);
+      check((await lstat(dir)).isDirectory(), 'Invalid project folder.');
+      const project = await loadProject(id);
+      check(project.id === id, 'The project does not match its folder.');
+      if (project.jobs.some(job => ['queued', 'running'].includes(job.status))) return renderBusy();
+      // Keep the manifest until media cleanup succeeds so failed removals
+      // remain visible and retryable. Never follow asset paths from metadata.
+      const options = { recursive: true, maxRetries: 3 };
+      for (const entry of await readdir(dir)) {
+        if (entry !== 'project.json') await rm(join(dir, entry), { ...options, force: true });
+      }
+      await rm(dir, options);
+      json(res, 200, { deleted: id });
+    } finally { deleting.delete(id); }
+  }
   const publicProject = p => ({ ...p, jobs: p.jobs.map(j => {
     const { snapshot, ...job } = j; return { ...job, ...(live.get(j.id) ?? {}) };
   }) });
@@ -146,6 +174,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
     res.setHeader('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; media-src 'self' blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'");
+    let mediaProject;
     try {
       const host = req.headers.host || '';
       const local = /^(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/.test(host);
@@ -207,7 +236,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         for (const id of await readdir(dataDir)) if (uuid.test(id)) {
           try { const p = publicProject(await loadProject(id)); const latest = p.jobs.at(-1);
             const episode = p.episode && { number: p.episode.number, title: p.episode.title, campaignId: p.episode.campaignId };
-            projects.push({ id: p.id, name: p.name, updatedAt: p.updatedAt, clips: p.clips.length, episode,
+            projects.push({ id: p.id, name: p.name, updatedAt: p.updatedAt, clips: p.clips.length, uploads: p.assets.length, drafts: p.jobs.length, episode,
               latestJob: latest ? { ...latest, plan: latest.plan?.studio ? undefined : latest.plan } : null }); } catch {}
         }
         projects.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)); json(res, 200, { projects }); return;
@@ -223,6 +252,12 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
       const route = /^\/api\/projects\/([a-f0-9-]{36})(?:\/(.*))?$/.exec(pathname);
       if (route) {
         const [, id, action = ''] = route;
+        if (!action && req.method === 'DELETE') { await deleteProject(id, res); return; }
+        if (deleting.has(id)) { json(res, 409, { error: 'This project is being deleted.' }); return; }
+        if (req.method === 'POST' && (action === 'assets' || action === 'interview-scan')) {
+          mediaProject = id;
+          mediaWork.set(id, (mediaWork.get(id) || 0) + 1);
+        }
         if (!action && req.method === 'GET') { json(res, 200, publicProject(await loadProject(id))); return; }
         if (!action && req.method === 'PATCH') {
           const input = await body(req);
@@ -366,6 +401,12 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
     } catch (error) {
       if (res.headersSent || res.destroyed) { res.destroy(); return; }
       json(res, error.code === 'ENOENT' ? 404 : 400, { error: error.code === 'ENOENT' ? 'Project or file not found.' : error.message });
+    } finally {
+      if (mediaProject) {
+        const remaining = mediaWork.get(mediaProject) - 1;
+        if (remaining) mediaWork.set(mediaProject, remaining);
+        else mediaWork.delete(mediaProject);
+      }
     }
   });
   server.requestTimeout = 0; server.timeout = 0;
