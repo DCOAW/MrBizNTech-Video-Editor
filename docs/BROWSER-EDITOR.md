@@ -103,10 +103,86 @@ Other instructions are saved as notes; the app does not silently claim to have
 performed AI editing. The plan lists the phrases actually applied.
 
 Optional SRT uploads are burned into the output and downloadable with that
-version. Their timestamps must already match the final edit. This version does
-not create transcripts, retime SRT from raw clips, match scenes to narration,
+version. Their timestamps must already match the final edit. The standard sequence does
+not retime SRT from raw clips, match scenes to narration,
 detect music beats, track faces, generate voiceover, or publish to social accounts.
 Use the existing agent-guided tools for creative work outside this assembly flow.
+
+## Street interview
+
+Use **Footage → Street interview → Set up interview** for a single continuous
+guest shot with camera sound. Use one project per take, up to ten minutes,
+3,000 words and 250 cuts. The source stays intact. To return to the normal
+sequence and its settings, select **Turn off**. Re-enabling the same take
+restores your decisions. A replacement take requires a new scan.
+
+1. Set a short opening question and closing call to action. Either can be
+   blank. The question appears over the moving guest for up to 2.4 seconds.
+   The CTA rises into the upper safe zone for the last three seconds. Both
+   shorten on brief clips so they can share the same area. There is no extra
+   host shot or frozen lead-in.
+2. Choose **Transcribe & scan** for local English word times and measured
+   pauses, or **Import timed JSON** followed by **Scan pauses only**. The
+   pause-only button also works independently with FFmpeg. Scanning pauses
+   keeps any imported words. Transcribing or importing replaces the previous
+   transcript and filler decisions.
+3. Check **Review cuts**. Listen plays the original camera audio in context
+   if the browser supports its codec. Uncheck any cut to keep it. The default
+   shortens quiet intervals of at least 1.2 seconds to roughly 0.33 seconds.
+   Switch to 1.8 or 2.5 seconds to leave more thinking time. The 0.8-second
+   option is more aggressive. FFmpeg measures quiet below −32 dB across the
+   take. Wind, traffic and music can mask pauses. Check quiet speakers too.
+4. **Correct transcript** edits the wording at source timestamps. Only
+   standalone um, uh and erm variants in the transcript generate filler cuts.
+   Check both voices if the interviewer speaks. Whisper can skip disfluencies
+   and word boundaries are estimates. Verify the guest’s name, context and
+   the end of each sentence. Standard captions group up to five words and
+   follow the retained audio. Turn them off to export without subtitles.
+5. Use **Frame & quality** to set framing and resolution. Fit keeps the full
+   guest frame. Center crop can cut off a guest at the edge. **Render interview**
+   submits a version. In **Review**, download the MP4, matching cover PNG
+   and, when enabled, the retimed SRT. The cover uses the first retained
+   camera frame with the opening question at the selected output resolution.
+
+Interview mode uses the camera take with clean cuts. It replaces fit modes,
+episode cards and other caption layers for that render. An attached episode
+can supply a brand kit, watermark, music and effects. Use the edited timeline
+for B-roll, music, effects and extra text. Transcript rules use the new
+caption groups. Check for overlapping manual overlays and title cards.
+Turn off the interview mode before putting multiple clips in the sequence.
+
+### Optional local transcription on Mac
+
+The editor invokes the Python openai-whisper command on the computer hosting
+the editor. Use a compatible Python and PyTorch environment for your Mac.
+With FFmpeg already installed, one setup option from the repository is:
+
+```sh
+python3 -m venv "$HOME/.herk-whisper"
+source "$HOME/.herk-whisper/bin/activate"
+python -m pip install openai-whisper
+whisper --help
+npm start
+```
+
+Activate that environment in the same Terminal before later launches.
+The first transcription downloads the base.en model. Processing runs on CPU.
+Audio stays on the host. Temporary WAV and transcription files are removed
+after the scan. Project data retains the words and cut choices.
+
+If Python dependencies are unavailable on your Intel Mac, import a word-timed
+Whisper JSON export (segments containing words) or Scribe JSON instead. Supply
+times from the original full camera file in seconds, even after setting in/out
+points. Standard phrase-level SRT lacks word boundaries. A minimal example:
+
+```json
+{"words":[{"text":"Um,","start":0.4,"end":0.75},{"text":"Yes.","start":0.9,"end":1.3}]}
+```
+
+Run `npm run test:interview-ui` with development dependencies and Chromium
+for the headless interview test. The editor tests also verify picture and
+audio timing, pause detection, captions and cover downloads with synthetic
+media. These checks use known word times without downloading a speech model.
 
 ## B-roll cutaways
 

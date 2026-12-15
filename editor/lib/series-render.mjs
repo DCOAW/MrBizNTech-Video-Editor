@@ -45,7 +45,7 @@ async function artwork(studio, source) {
   }
   return images;
 }
-export async function thumbnail(studio, aspect, width, height, source) {
+export async function thumbnail(studio, aspect, width, height, source, cover = null) {
   const { createCanvas } = await canvasEngine();
   const canvas = createCanvas(width, height), ctx = canvas.getContext('2d');
   const layer = createCanvas(width, height);
@@ -54,7 +54,11 @@ export async function thumbnail(studio, aspect, width, height, source) {
   gradient.addColorStop(0, b[styles[e.style].accent]);
   gradient.addColorStop(0.8, b.black);
   ctx.fillStyle = gradient; ctx.fillRect(0,0,width,height);
-  const scenes = [{ kind: 'title', text: b.templates.title.text || e.title, detail: campaign.name+'  /  EP '+e.number, start: 0, end: 2 }];
+  if (cover) {
+    const { loadImage } = await canvasEngine();
+    ctx.drawImage(await loadImage(cover),0,0,width,height);
+  }
+  const scenes = cover ? studio.scenes.filter(s => s.kind === 'title').map(s => ({...s,end:2})) : [{ kind: 'title', text: b.templates.title.text || e.title, detail: campaign.name+'  /  EP '+e.number, start: 0, end: 2 }];
   drawStudio(layer.getContext('2d'), { ...studio, scenes }, aspect, 1, await artwork(studio, source));
   ctx.drawImage(layer, 0, 0);
   return canvas.encode('png');
