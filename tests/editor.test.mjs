@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -204,4 +204,87 @@ test('any overlay supports separate entrance, exit and template defaults', () =>
   for (const design of [{ enter: 'unknown' }, { exit: ['fade'] }, { enter: '__proto__' }]) {
     assert.throws(() => style(design), /animation/);
   }
+});
+
+test('permanent deletion removes the entire episode folder and preserves shared and unrelated files across restart', async t => {
+  const { dataDir, request, close } = await appFixture(t);
+  const create = async name => (await request('/api/projects', { method:'POST', data:{ name } })).data;
+  const target = await create('Interview');
+  const other = await create('Interview');
+  const path = '/api/projects/'+target.id, dir = join(dataDir,target.id);
+  const studio = (await request('/api/series')).data;
+  const job = randomUUID();
+  target.episode = { campaignId:studio.campaigns[0].id, title:'Guest', number:1 };
+  target.jobs = [{ id:job, status:'completed', snapshot:{secret:'local'} }];
+  target.assets = [{ id:randomUUID(), role:'video', storageName:'camera.mp4' }];
+  await mkdir(join(dir,'jobs',job),{recursive:true});
+  await writeFile(join(dir,'jobs',job,'draft.mp4'),'draft');
+  await writeFile(join(dir,'thumbs','camera.jpg'),'frame');
+  await writeFile(join(dir,'media','camera.mp4'),'uploaded copy');
+  await writeFile(join(dir,'project.json'),JSON.stringify(target));
+  const shared = join(dataDir,'brand-assets','logo.png');
+  await writeFile(shared,'logo');
+  await symlink(join(dataDir,'brand-assets'),join(dir,'shared-link'),'junction');
+  const list = (await request('/api/projects')).data.projects.find(p=>p.id===target.id);
+  assert.equal(list.uploads,1);
+  assert.equal(list.drafts,1);
+  assert.equal(list.episode.number,1);
+  for (const headers of [{'x-editor-token':'invalid'},{origin:'https://untrusted.example'}]) {
+    assert.equal((await request(path,{method:'DELETE',headers})).status,403);
+  }
+  assert.equal((await request('/api/projects/brand-assets',{method:'DELETE'})).status,404);
+  assert.equal((await request(path+'/assets',{method:'DELETE'})).status,404);
+  assert.equal((await request(path)).status,200);
+  const result = await request(path,{method:'DELETE'});
+  assert.deepEqual(result,{status:200,data:{deleted:target.id}});
+  assert.equal((await readdir(dataDir)).includes(target.id),false);
+  assert.equal((await request(path,{method:'DELETE'})).status,404);
+  assert.equal((await request(path,{method:'PATCH',data:{name:'stale tab'}})).status,404);
+  assert.equal((await request(path+'/jobs/'+job+'/video')).status,404);
+  await close();
+  const restarted = await appFixture(t,dataDir);
+  assert.deepEqual((await restarted.request('/api/projects')).data.projects.map(p=>p.id),[other.id]);
+  assert.deepEqual((await restarted.request('/api/series')).data,studio);
+  assert.equal(await readFile(shared,'utf8'),'logo');
+  assert.equal((await restarted.request(path)).status,404);
+  await restarted.close();
+});
+
+test('deletion refuses queued or running jobs and mismatched project metadata', async t => {
+  const {dataDir,request} = await appFixture(t);
+  const p = (await request('/api/projects',{method:'POST',data:{name:'Busy'}})).data;
+  const file = join(dataDir,p.id,'project.json'), path = '/api/projects/'+p.id;
+  for (const status of ['queued','running']) {
+    await writeFile(file,JSON.stringify({...p,jobs:[{status,id:randomUUID()}]}));
+    assert.equal((await request(path,{method:'DELETE'})).status,409);
+    assert.equal((await request(path)).data.jobs[0].status,status);
+  }
+  await writeFile(file,JSON.stringify({...p,id:randomUUID()}));
+  assert.equal((await request(path,{method:'DELETE'})).status,400);
+  await writeFile(file,JSON.stringify({...p,jobs:[{status:'cancelled'}]}));
+  assert.equal((await request(path,{method:'DELETE'})).status,200);
+});
+
+test('an in-flight upload protects only its own project until the upload finishes', async t => {
+  const {dataDir,request,base,status} = await appFixture(t);
+  const create = async () => (await request('/api/projects',{method:'POST',data:{name:'Upload'}})).data;
+  const p = await create(), other = await create();
+  const path = '/api/projects/'+p.id;
+  let end;
+  const stream = new ReadableStream({start(c) {
+    c.enqueue(new TextEncoder().encode('1\n00:00:00,000 --> 00:00:01,000\nExample\n'));
+    end = () => c.close();
+  }});
+  const upload = fetch(base+path+'/assets?role=captions&name=test.srt',{
+    method:'POST',body:stream,duplex:'half',headers:{'x-editor-token':status.token}
+  });
+  try {
+    const files = () => readdir(join(dataDir,p.id,'media'));
+    for (let n=0; n<200 && !(await files()).length; n++) await new Promise(r=>setTimeout(r,10));
+    assert.ok((await files()).length);
+    assert.equal((await request(path,{method:'DELETE'})).status,409);
+    assert.equal((await request('/api/projects/'+other.id,{method:'DELETE'})).status,200);
+  } finally { end(); }
+  assert.equal((await upload).status,201);
+  assert.equal((await request(path,{method:'DELETE'})).status,200);
 });

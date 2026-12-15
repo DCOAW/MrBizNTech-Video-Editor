@@ -89,3 +89,20 @@ textarea[data-overlay="text"] { min-height: 0; }
 .street-list { max-height:260px; overflow:auto; }
 .street-list > div,.street-list > label.field { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:6px 0; border-top:1px solid var(--border); }
 .street-list input[data-word] { width:70%; }
+
+.project-row { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center; gap:2px; }
+.project-row .project-link { min-width:0; width:100%; }
+.project-row .delete-project { display:grid; place-items:center; width:36px; min-height:42px; }
+.delete-project:is(:hover,:focus-visible) { color:var(--error); background:#45221e; }
+#delete-dialog .eyebrow, #delete-error { color:var(--error); }
+#delete-dialog h2 { overflow-wrap:anywhere; }
+#delete-dialog p { line-height:1.55; }
+#delete-warning { color:var(--text); }
+#delete-dialog .dialog-actions { flex-wrap:wrap; }
+#confirm-delete { color:#260d09; background:var(--error); }
+#confirm-delete:hover { background:#ffc3b9; }
+@media(max-width:700px) {
+  .project-row { flex:0 0 206px; }
+  .project-row .delete-project { width:44px; min-height:44px; }
+  #delete-dialog .dialog-actions button { flex:1 1 auto; }
+}

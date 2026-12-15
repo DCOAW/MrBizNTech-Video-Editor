@@ -205,6 +205,23 @@ The schedule uses time, without analyzing speech or matching content.
 B-roll uses a centered crop to fill the frame, with captions and text on top.
 Its audio is muted. Main sound, voiceover, music and runtime stay intact.
 
+## Permanently delete a project
+
+In **Your workspace**, select the trash icon beside the project. Check its
+name, short project ID, upload count and draft count. **Cancel** or Escape
+keeps everything. **Delete permanently** removes the entire project folder,
+including local media copies, transcripts, edits, thumbnails, intermediate
+files and rendered versions. This bypasses the Trash and cannot be undone.
+Download any exports you want to keep first.
+
+Deleting an episode removes it from Series Studio as well. The campaign,
+shared brand kit and shared assets, other projects, original files outside the
+editor and downloaded exports stay intact. Deleting the open project returns
+you to the workspace. Refresh any other tabs that still show it.
+
+Wait for saves, uploads and interview scans to finish. If a draft is queued
+or rendering, cancel it in **Review** or wait until it finishes, then retry.
+
 ## Storage, limits and recovery
 
 - Local uploads and render versions are stored in ignored `.editor-data/`.

@@ -43,6 +43,8 @@ test('real upload → mixed-aspect silent/audio clips → crossfade → voice/mu
     overlays: canOverlay ? [{ text: '100%: [TEST]\nSECOND\nTHIRD', start: 0.5, end: 1 }] : [] };
   await request(`/api/projects/${p.id}`, 'PATCH', { settings: p.settings });
   const submitted = await request(`/api/projects/${p.id}/jobs`, 'POST'); const jobId = submitted.jobs[0].id;
+  const blocked = await fetch(base + '/api/projects/' + p.id, { method:'DELETE', headers:{'x-editor-token':token} });
+  assert.equal(blocked.status,409,'Deleting a rendering project must leave the worker running');
   // A later change must not alter the render snapshot already in flight.
   await request(`/api/projects/${p.id}`, 'PATCH', { settings: { ...p.settings, musicVolume: 0.9 } });
   let job;
