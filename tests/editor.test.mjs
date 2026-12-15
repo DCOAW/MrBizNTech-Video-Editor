@@ -156,3 +156,52 @@ test('overlay designs are validated per segment and saved projects retain automa
     assert.throws(() => buildPlan(project), /Choose|size/);
   }
 });
+
+test('automatic B-roll uses finished timing and reserves manual slots first', () => {
+  const p = fixture([6, 6]);
+  const assetId = randomUUID();
+  p.assets.push({ id: assetId, role: 'broll', duration: 3, name: 'demo.mp4' });
+  p.settings.transition = 'fade';
+  p.settings.mode = 'target';
+  p.settings.targetSeconds = 10;
+  const auto = { assetId, duration: 2 };
+  p.settings.broll = [auto, auto];
+  assert.deepEqual(buildPlan(p).broll.map(c => [c.start, c.end]), [[2, 4], [6, 8]]);
+  const manual = { ...auto, start: 1 };
+  p.settings.broll = [auto, manual, auto];
+  const spread = buildPlan(p);
+  assert.equal(spread.duration, 10);
+  assert.ok(spread.broll[1].start >= 3 && spread.broll[2].start >= spread.broll[1].end);
+  p.settings.brollFirst = 1;
+  p.settings.brollEvery = 3;
+  assert.deepEqual(buildPlan(p).broll.map(c => [c.auto, c.start]), [[false, 1], [true, 4], [true, 7]]);
+  p.settings.broll.push(auto);
+  assert.throws(() => buildPlan(p), /does not fit/);
+  for (const [cuts, error] of [
+    [[manual, { ...auto, start: 2 }], /overlap/],
+    [[{ ...auto, start: 9 }], /ends after/],
+    [[{ ...auto, sourceStart: 2 }], /past its source/],
+    [[{ ...auto, assetId: p.assets[0].id }], /valid B-roll/],
+    [[{ ...auto, start: -1 }], /timeline start/],
+    [Array(41).fill(auto), /40 B-roll/],
+  ]) {
+    p.settings.broll = cuts;
+    assert.throws(() => buildPlan(p), error);
+  }
+});
+
+test('any overlay supports separate entrance, exit and template defaults', () => {
+  const p = fixture();
+  const style = design => {
+    p.settings.overlays = [{ text: 'LIVE', start: 0, end: 1, design }];
+    return buildPlan(p).overlays[0].appearance;
+  };
+  assert.equal(style({ template: 'hook', enter: 'none', exit: 'none' }).motion, undefined);
+  assert.deepEqual(style({ template: 'hook', enter: 'fade' }).motion, { enter: [0, 0], exit: [1, 0], seconds: 0.38 });
+  assert.deepEqual(style({ enter: 'bottom', exit: 'none' }).motion, { enter: [0, 1], exit: null, seconds: 0.35 });
+  assert.equal(style({ exit: 'top' }).legacy, false);
+  assert.equal(style({ template: 'technical', enter: 'right' }).padding, 'tight');
+  for (const design of [{ enter: 'unknown' }, { exit: ['fade'] }, { enter: '__proto__' }]) {
+    assert.throws(() => style(design), /animation/);
+  }
+});

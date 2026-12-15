@@ -158,7 +158,12 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         if (!action && req.method === 'PATCH') {
           const input = await body(req);
           const project = await mutate(id, p => {
-            if (input.settings) p.settings = validateSettings(input.settings);
+            if (input.settings) {
+              p.settings = validateSettings(input.settings);
+              for (const cut of p.settings.broll) {
+                if (!p.assets.some(a => a.id === cut.assetId && a.role === 'broll')) throw new Error('Choose an uploaded B-roll source.');
+              }
+            }
             if (input.name !== undefined) { if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100) throw new Error('Invalid project name.'); p.name = input.name.trim(); }
             if (input.clips !== undefined) {
               if (!Array.isArray(input.clips) || input.clips.length > 40) throw new Error('Select at most 40 video clips.');
@@ -173,8 +178,9 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         if (action === 'assets' && req.method === 'POST') {
           const role = url.searchParams.get('role'), name = url.searchParams.get('name') || '';
           const ext = extname(name).toLowerCase();
-          if (!['video', 'music', 'voiceover', 'captions'].includes(role) || !types[ext] || name.length > 240) throw new Error('Choose a supported video, audio or SRT file.');
-          if (role === 'captions' ? ext !== '.srt' : (role === 'video' ? !['.mp4', '.mov', '.mkv', '.webm', '.m4v'].includes(ext) : !['.wav', '.mp3', '.m4a', '.aac', '.flac', '.ogg', '.mp4', '.mov', '.webm'].includes(ext))) throw new Error('That file type does not match this upload slot.');
+          const isVideo = role === 'video' || role === 'broll';
+          if (!['video', 'broll', 'music', 'voiceover', 'captions'].includes(role) || !types[ext] || name.length > 240) throw new Error('Choose a supported video, audio or SRT file.');
+          if (role === 'captions' ? ext !== '.srt' : (isVideo ? !['.mp4', '.mov', '.mkv', '.webm', '.m4v'].includes(ext) : !['.wav', '.mp3', '.m4a', '.aac', '.flac', '.ogg', '.mp4', '.mov', '.webm'].includes(ext))) throw new Error('That file type does not match this upload slot.');
           await loadProject(id);
           const max = role === 'captions' ? 2_000_000 : maxUploadGB * 1024 ** 3;
           if (Number(req.headers['content-length']) > max) throw new Error('That file exceeds the upload limit.');
@@ -189,18 +195,23 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
               const text = await readFile(temp, 'utf8');
               if (!/\d{2}:\d{2}:\d{2}[,.]\d{3}\s+-->\s+\d{2}:\d{2}:\d{2}[,.]\d{3}/.test(text)) throw new Error('Use an SRT file with valid subtitle timestamps.');
             } else {
-              meta = await probe(temp);
-              if (role === 'video' && !meta.hasVideo) throw new Error('This file has no video stream.');
-              if (role !== 'video' && !meta.hasAudio) throw new Error('This file has no audio stream.');
+              meta = await probe(temp, role === 'broll');
+              if (isVideo && !meta.hasVideo) throw new Error('This file has no video stream.');
+              if (!isVideo && !meta.hasAudio) throw new Error('This file has no audio stream.');
             }
             await rename(temp, file);
-            if (role === 'video') await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-protocol_whitelist', 'file,pipe', '-ss', String(Math.min(meta.duration / 3, 1)), '-i', file, '-frames:v', '1', '-vf', 'scale=320:-2', '-threads', '1', join(location(id), 'thumbs', assetId + '.jpg')], { timeout: 30000 }).catch(() => {});
+            if (isVideo) await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-protocol_whitelist', 'file,pipe', '-ss', String(Math.min(meta.duration / 3, 1)), '-i', file, '-frames:v', '1', '-vf', 'scale=320:-2', '-threads', '1', join(location(id), 'thumbs', assetId + '.jpg')], { timeout: 30000 }).catch(() => {});
             const project = await mutate(id, p => {
               if (p.assets.length >= 200) throw new Error('This project already has 200 source files. Start another project.');
               if (role === 'video' && p.clips.length >= 40) throw new Error('This draft already has 40 clips. Start another project or remove a clip from the sequence.');
               p.assets.push({ id: assetId, name, role, storageName, bytes, createdAt: new Date().toISOString(), ...meta });
               if (role === 'video') p.clips.push({ assetId, inSeconds: 0, outSeconds: meta.duration });
-              else if (role === 'captions') p.settings.captionsAssetId = assetId;
+              else if (role === 'broll') {
+                const cuts = p.settings.broll ??= [];
+                if (cuts.length >= 40) throw new Error('Remove a B-roll placement before adding another.');
+                if (meta.duration < 0.1) throw new Error('B-roll must be at least 0.1 seconds long.');
+                cuts.push({ assetId, sourceStart: 0, start: null, duration: Math.min(3, Math.floor(meta.duration * 1000) / 1000) });
+              } else if (role === 'captions') p.settings.captionsAssetId = assetId;
               else {
                 const kind = role === 'voiceover' ? 'voice' : 'music';
                 const ids = audioIds(p.settings, kind);

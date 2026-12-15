@@ -4,6 +4,7 @@ export const defaults = Object.freeze({
   aspect: 'vertical', quality: 'draft', framing: 'contain', mode: 'join', targetSeconds: 60,
   transition: 'cut', transitionSeconds: 0.4, originalVolume: 1, voiceVolume: 1,
   musicVolume: 0.15, voiceStart: 0, duckMusic: true, musicFade: 1.5,
+  broll: null, brollFirst: 0, brollEvery: 0,
   voiceAssetId: null, musicAssetId: null, voiceSequence: null, musicSequence: null, captionsAssetId: null, instructions: '', overlays: null,
 });
 
@@ -37,6 +38,20 @@ export function validateSettings(input = {}) {
       throw new Error('Each audio sequence supports up to 40 valid files.');
     }
   }
+  number(s.brollFirst, 'First B-roll start', 0, 7200);
+  if (s.brollEvery !== 0) number(s.brollEvery, 'B-roll interval', 0.1, 7200);
+  const cuts = s.broll ?? [];
+  if (!Array.isArray(cuts) || cuts.length > 40) throw new Error('Add up to 40 B-roll placements.');
+  s.broll = cuts.map((cut, i) => {
+    const label = `B-roll ${i + 1}`;
+    if (typeof cut?.assetId !== 'string' || !/^[a-f0-9-]{36}$/.test(cut.assetId)) throw new Error(`${label} needs a video file.`);
+    return {
+      assetId: cut.assetId,
+      start: cut.start == null ? null : number(cut.start, label + ' timeline start', 0, 7200),
+      sourceStart: number(cut.sourceStart ?? 0, label + ' source start', 0, 7200),
+      duration: number(cut.duration, label + ' length', 0.1, 7200),
+    };
+  });
   const overlays = s.overlays ?? [];
   if (!Array.isArray(overlays) || overlays.length > 30) throw new Error('Add up to 30 text overlays.');
   s.overlays = overlays.map((overlay, index) => {
@@ -100,6 +115,63 @@ export function planOverlay(overlay) {
   const appearance = resolveOverlayDesign(overlay.design, headline);
   const font = appearance.legacy ? (headline ? 'Sans:style=Bold' : 'Serif') : fonts[appearance.font].label;
   return { ...overlay, lines: overlayLines(overlay.text), style: appearance.label, font, appearance };
+}
+
+// Use half-open frame ranges so adjacent cutaways share a clean boundary.
+function planBroll(settings, assets, duration) {
+  const frames = seconds => Math.round(seconds * 30);
+  const end = frames(duration), fixed = [], automatic = [];
+  for (const [i, cut] of settings.broll.entries()) {
+    const asset = assets.get(cut.assetId);
+    if (asset?.role !== 'broll') throw new Error(`Choose a valid B-roll file for placement ${i + 1}.`);
+    if (cut.sourceStart + cut.duration > asset.duration + 1e-8) throw new Error(`B-roll ${i + 1} goes past its source. Reduce source in or length.`);
+    const item = { ...cut, name: asset.name, auto: cut.start === null, length: frames(cut.duration) };
+    if (item.auto) automatic.push(item);
+    else {
+      item.at = frames(cut.start);
+      if (item.at + item.length > end) throw new Error(`B-roll ${i + 1} ends after the edit. Move it earlier or shorten it.`);
+      fixed.push(item);
+    }
+  }
+  fixed.sort((a, b) => a.at - b.at);
+  const after = item => item.at + item.length;
+  if (fixed.some((item, i) => i && item.at < after(fixed[i - 1]))) throw new Error('Manual B-roll placements overlap. Adjust their start times or lengths.');
+
+  // Reserve manual ranges first. Work backwards to leave enough room for
+  // later uploads, then spread forward in upload order or use the chosen grid.
+  const every = settings.brollEvery;
+  let limit = end;
+  for (const item of [...automatic].reverse()) {
+    item.latest = limit - item.length;
+    for (let i = fixed.length - 1; i >= 0; i--) {
+      const other = fixed[i];
+      if (item.latest < after(other) && item.latest + item.length > other.at) item.latest = other.at - item.length;
+    }
+    limit = item.latest;
+  }
+  function nextSlot(cursor) {
+    // Round each absolute timestamp once, avoiding drift on fractional intervals.
+    const slot = Math.max(0, Math.floor((cursor / 30 - settings.brollFirst) / every));
+    const at = frames(settings.brollFirst + slot * every);
+    return at >= cursor ? at : frames(settings.brollFirst + (slot + 1) * every);
+  }
+  let cursor = 0;
+  for (const [index, item] of automatic.entries()) {
+    const gap = Math.round((item.latest - cursor) / (automatic.length - index + 1));
+    item.at = every ? nextSlot(cursor) : cursor + Math.max(0, gap);
+    for (const other of fixed) {
+      if (item.at < after(other) && after(item) > other.at) {
+        cursor = after(other);
+        item.at = every ? nextSlot(cursor) : cursor;
+      }
+    }
+    if (item.at > item.latest) throw new Error('Automatic B-roll does not fit. Shorten placements, adjust the interval or add main footage.');
+    cursor = after(item);
+  }
+  return [...fixed, ...automatic].sort((a, b) => a.at - b.at).map(item => ({
+    assetId: item.assetId, name: item.name, sourceStart: item.sourceStart, auto: item.auto,
+    start: item.at / 30, end: after(item) / 30, duration: item.length / 30,
+  }));
 }
 
 export function buildPlan(project) {
@@ -177,7 +249,8 @@ export function buildPlan(project) {
     if (overlay.end > duration + 1e-8) throw new Error('Text overlay ends after the video. Shorten the overlay or extend the edit.');
     return planOverlay(overlay);
   });
-  return { overlays, settings: s, segments, duration, transitionSeconds: transition, width, height, fps: 30,
+  const broll = planBroll(s, assets, duration);
+  return { broll, overlays, settings: s, segments, duration, transitionSeconds: transition, width, height, fps: 30,
     appliedInstructions: applied, notes, voiceAssetId: voice?.id ?? null, musicAssetId: music?.id ?? null,
     voiceAssetIds: voiceTracks.map(a => a.id), musicAssetIds: musicTracks.map(a => a.id), captionsAssetId: s.captionsAssetId };
 }

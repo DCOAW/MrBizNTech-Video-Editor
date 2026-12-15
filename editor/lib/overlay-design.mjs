@@ -27,13 +27,29 @@ export const templates = {
   signal: { label: 'Signal card', font: 'space', size: 50, align: 'right', background: 'navy', color: '0x9ff8db',
     motion: { seconds: 0.35, enter: [0.18, -0.10], exit: [-0.18, 0.10] } },
 };
+export const motionOptions = {
+  none: { label: 'None', offset: null },
+  fade: { label: 'Fade', offset: [0, 0] },
+  left: { label: 'Left edge', offset: [-1, 0] },
+  right: { label: 'Right edge', offset: [1, 0] },
+  top: { label: 'Top edge', offset: [0, -1] },
+  bottom: { label: 'Bottom edge', offset: [0, 1] },
+};
+
+export function resolveMotion(design) {
+  const preset = templates[design?.template]?.motion;
+  const enter = design?.enter ? motionOptions[design.enter].offset : preset?.enter;
+  const exit = design?.exit ? motionOptions[design.exit].offset : preset?.exit;
+  if (enter || exit) return { seconds: preset?.seconds ?? 0.35, enter, exit };
+}
+
 const alignments = ['left', 'center', 'right'];
 
 // Missing design data is the original automatic style used by saved projects.
 export function validateDesign(input) {
   if (input === undefined) return undefined;
   if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Invalid overlay design.');
-  const { template = 'auto', font, align, background, tint, size, padding } = input;
+  const { template = 'auto', font, align, background, tint, size, padding, enter, exit } = input;
   if (template !== 'auto' && (typeof template !== 'string' || !Object.hasOwn(templates, template))) throw new Error('Choose a listed overlay template.');
   if (font !== undefined && (typeof font !== 'string' || !Object.hasOwn(fonts, font))) throw new Error('Choose a listed overlay font.');
   if (align !== undefined && !alignments.includes(align)) throw new Error('Choose left, center or right alignment.');
@@ -41,12 +57,16 @@ export function validateDesign(input) {
   if (size !== undefined && (!Number.isInteger(size) || size < 12 || size > 160)) throw new Error('Use a whole font size from 12 to 160 px.');
   if (tint !== undefined && (typeof tint !== 'string' || !/^#[0-9a-f]{6}$/i.test(tint))) throw new Error('Choose a six-digit background color.');
   if (padding !== undefined && !['tight', 'none'].includes(padding)) throw new Error('Choose a listed background padding.');
-  return { template, font, align, background, tint, size, padding };
+  for (const effect of [enter, exit]) {
+    if (effect !== undefined && (typeof effect !== 'string' || !Object.hasOwn(motionOptions, effect))) throw new Error('Choose a listed text animation.');
+  }
+  return { template, font, align, background, tint, size, padding, enter, exit };
 }
 
 export function resolveOverlayDesign(design, headline) {
   const automatic = !design || design.template === 'auto';
   const base = templates[automatic ? (headline ? 'headline' : 'quote') : design.template];
+  const motion = resolveMotion(design);
   const font = design?.font ?? base.font;
   const background = design?.background ?? (automatic ? 'ink' : base.background);
   let fill = backgrounds[background].fill;
@@ -63,7 +83,7 @@ export function resolveOverlayDesign(design, headline) {
     label: automatic ? (headline ? 'Headline' : 'Editorial note') : base.label,
     font, background, align: design?.align ?? (automatic ? 'center' : base.align),
     size: design?.size ?? (automatic ? null : base.size),
-    fill, color, motion: base.motion, padding: design?.padding ?? (base.motion ? 'tight' : undefined),
-    legacy: automatic && !design?.font && !design?.align && !design?.background && !design?.size && !design?.padding,
+    fill, color, motion, padding: design?.padding ?? (motion || base.motion ? 'tight' : undefined),
+    legacy: automatic && !motion && !design?.font && !design?.align && !design?.background && !design?.size && !design?.padding,
   };
 }

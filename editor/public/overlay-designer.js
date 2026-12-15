@@ -1,4 +1,4 @@
-import { backgrounds, fonts, templates } from './overlay-design.mjs';
+import { backgrounds, fonts, motionOptions, resolveMotion, templates } from './overlay-design.mjs';
 
 const templateNames = { auto: 'Automatic', ...Object.fromEntries(Object.entries(templates).map(([key, t]) => [key, t.label])) };
 const alignments = { left: 'Left', center: 'Center', right: 'Right' };
@@ -23,18 +23,19 @@ export function designerMarkup(item, index, open) {
         aria-label="${label} template" aria-pressed="${(design.template ?? 'auto') === key}">
         <span class="template-example" aria-hidden="true"></span><span>${label}</span></button>`).join('')}
     </div></fieldset>
-    <p class="field-hint design-hint">Choosing a template resets its font, size, alignment, background and padding.</p>
+    <p class="field-hint design-hint">Choosing a template resets its font, size, alignment, background, padding and motion.</p>
     <div class="design-fields">
       ${select('align', 'Text alignment', alignments)}${select('font', 'Font', fonts)}
       <label class="field">Font size (Full HD px)<input type="number" data-design="size" data-index="${index}" min="12" max="160" step="1" value="${design.size ?? ''}" placeholder="Use template"></label>
       ${select('background', 'Text background', backgrounds)}
       ${select('padding', 'Background padding', { tight: 'Tight around each line', none: 'No padding' })}
+      ${select('enter', 'Text in', motionOptions)}${select('exit', 'Text out', motionOptions)}
       <label class="field custom-tint" ${design.background === 'custom' ? '' : 'hidden'}>Background color<input type="color" data-design="tint" data-index="${index}" value="${design.tint ?? '#243b55'}"></label>
     </div>
     <figure class="style-preview"><figcaption>Style preview <small>Top of frame · neutral backdrop</small></figcaption>
       <p class="preview-status" role="status"></p><img alt="Rendered overlay style" hidden>
       <video aria-label="Animated overlay preview" playsinline muted controls hidden></video>
-      ${templates[design.template]?.motion ? '<button type="button" class="secondary motion-play" data-action="motion-preview">Preview animation</button>' : ''}</figure>
+      <button type="button" class="secondary motion-play" data-action="motion-preview" hidden>Preview animation</button></figure>
   </details>`;
 }
 
@@ -46,6 +47,7 @@ export function refreshStylePreview(panel, item, settings, token, animate = fals
   panel.classList.toggle('auto-note', [...text].length > 36);
   const status = panel.querySelector('.preview-status'), img = panel.querySelector('.style-preview img');
   const video = panel.querySelector('.style-preview video');
+  panel.querySelector('.motion-play').hidden = !resolveMotion(item.design);
   video.pause();
   video.hidden = true;
   video.removeAttribute('src');

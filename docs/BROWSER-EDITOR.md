@@ -58,6 +58,7 @@ outputs before deleting a codespace; private media is deliberately not in Git.
 2. **Footage:** upload multiple clips. Drag them or use the up/down arrows to set
    order. Enter in/out points in seconds if needed. Removing a clip removes it
    from the sequence, not from the source library; you can restore it later.
+   Use **Add B-roll** below the sequence for optional cutaways.
 3. **Sound:** upload optional background music and recorded voiceover. Adjust
    levels and narration start time. Original clip audio is retained at 100% by
    default; set it to 0% for a narration-only montage. Music ducking lowers the
@@ -103,6 +104,27 @@ version. Their timestamps must already match the final edit. This version does
 not create transcripts, retime SRT from raw clips, match scenes to narration,
 detect music beats, track faces, generate voiceover, or publish to social accounts.
 Use the existing agent-guided tools for creative work outside this assembly flow.
+
+## B-roll cutaways
+
+Under **Footage → Add B-roll**, select one or more videos. Each starts with
+up to three seconds of footage. **Source in** skips into that file, and
+**Length** sets how long it covers the main picture. Times are in seconds.
+Use **Reuse a B-roll source** to show a different part of the same file.
+Removing a placement keeps the source. A project supports 40 placements.
+
+- **Spread across edit** places automatic clips in upload order across the edit.
+- **Regular intervals** gives you a first start and spacing between starts.
+  For example, 5 and 12 schedule cutaways at 5, 17 and 29 seconds. A busy
+  slot is skipped. Each placement plays once.
+- **Manual** pins a clip to **Timeline** on the finished edit, after trimming
+  and transitions. Automatic placements work around these reserved times.
+
+Check **Edit → Preview edit plan** to see the resolved ranges at 30 fps.
+If a clip cannot fit, shorten its length, adjust timing or remove a placement.
+The schedule uses time, without analyzing speech or matching content.
+B-roll uses a centered crop to fill the frame, with captions and text on top.
+Its audio is muted. Main sound, voiceover, music and runtime stay intact.
 
 ## Storage, limits and recovery
 
@@ -173,7 +195,7 @@ three lines and 140 characters total, including line breaks. If you type a
 single long line, the editor wraps it automatically. Preview the edit plan
 to see the line breaks that will appear in the MP4.
 Open **Style overlay** to compare eight choices with your own text. **Automatic**,
-**Headline**, **Interview quote** and **Tech note** hold still. The four motion templates
+**Headline**, **Interview quote** and **Tech note** hold still by default. The four motion templates
 pair a Google Font with an entrance and exit:
 
 | Template | Font | Motion |
@@ -187,6 +209,11 @@ All four Google Fonts are included in the offline font picker. Under **Backgroun
 padding**, choose **Tight around each line** for a small inset or **No padding** for a
 box flush with the text bounds. **Use template** keeps the original style on saved
 projects and applies tight boxes to the new motion templates.
+
+Set **Text in** and **Text out** independently on any template. Pick **None**
+for an instant cut, **Fade** for opacity only, or an edge to slide from or
+toward while fading. **Use template** restores that side's default. Animated
+backgrounds fit each line and move with the text.
 
 Select **Preview animation** to play a sample with the actual text. The preview
 shortens holds longer than 2.4 seconds. The export uses your full segment, and
