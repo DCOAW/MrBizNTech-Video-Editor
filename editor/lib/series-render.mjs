@@ -103,3 +103,49 @@ export async function studioTrack(plan, dir, source, signal, onUpdate) {
   }
   await writeFile(join(dir, 'layers.ffconcat'), manifest.join('\n')+'\n');
 }
+
+export async function endCardImage(plan, logoPath, backgroundPath) {
+  const {createCanvas,loadImage} = await canvasEngine();
+  const {width,height} = plan;
+  const {cta,website} = plan.settings.endCard;
+  const canvas = createCanvas(width,height);
+  const ctx = canvas.getContext('2d');
+  const color = plan.settings.endCard.backgroundColor ?? '#101713';
+  ctx.fillStyle = color;
+  ctx.fillRect(0,0,width,height);
+  if (backgroundPath) {
+    const image = await loadImage(await readFile(backgroundPath));
+    const cover = Math.max(width/image.width,height/image.height);
+    ctx.drawImage(image,(width-image.width*cover)/2,(height-image.height*cover)/2,image.width*cover,image.height*cover);
+    ctx.fillStyle = 'rgba(0,0,0,0.55)';
+    ctx.fillRect(0,0,width,height);
+  }
+  const [r,g,b] = color.slice(1).match(/../g).map(hex=>parseInt(hex,16));
+  const lightBackground = !backgroundPath && .299*r+.587*g+.114*b > 150;
+  const mark = await loadImage(await readFile(logoPath));
+  const scale = Math.min(width*.55/mark.width,height*.24/mark.height);
+  ctx.drawImage(mark,(width-mark.width*scale)/2,height*.33-mark.height*scale/2,mark.width*scale,mark.height*scale);
+  const unit = Math.min(width,height);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const maxWidth = width*.78;
+  let size = unit*.066, rows;
+  do {
+    ctx.font = size+'px series-barlow';
+    rows = [''];
+    for (const word of cta.trim().split(/\s+/)) {
+      const last = rows.length-1;
+      const line = (rows[last]+' '+word).trim();
+      if (rows[last] && ctx.measureText(line).width > maxWidth) rows.push(word);
+      else rows[last] = line;
+    }
+    if (rows.length<=3) break;
+    size *= .9;
+  } while (size>6);
+  ctx.fillStyle = lightBackground ? '#101713' : '#ffffff';
+  rows.forEach((line,index)=>ctx.fillText(line,width/2,height*.55+(index-(rows.length-1)/2)*size*1.15,maxWidth));
+  ctx.font = unit*.044+'px series-sans';
+  ctx.fillStyle = lightBackground ? '#193c12' : '#cbf582';
+  ctx.fillText(website.trim(),width/2,height*.73,maxWidth);
+  return canvas.encode('png');
+}

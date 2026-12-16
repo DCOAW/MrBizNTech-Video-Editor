@@ -1,7 +1,7 @@
 import { zoomFilter } from './zoom.mjs';
 import { overlayBox, textZones } from './text-layout.mjs';
 import { srt } from './interview.mjs';
-import { studioTrack, thumbnail } from './series-render.mjs';
+import { studioTrack, thumbnail, endCardImage } from './series-render.mjs';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import fontWidths from './font-widths.json' with { type: 'json' };
@@ -287,10 +287,35 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     filters.push(inputLabel + videoFilters.join(',') + '[finished]');
     picture = '[finished]';
   }
-  args.push('-filter_complex', filters.join(';'), '-map', picture, '-map', '[out]');
+  let audio = '[out]';
+  const card = settings.endCard;
+  const exportDuration = plan.exportDuration ?? plan.duration;
+  if (card?.enabled) {
+    const file = join(dir,'end-card.png');
+    await writeFile(file, await endCardImage(plan,source(card.logoId),card.backgroundId && source(card.backgroundId)));
+    args.push('-loop','1','-framerate','30','-t',String(card.seconds),'-i',file);
+    const base = picture === '0:v:0' ? '[0:v]' : picture;
+    filters.push(base+'fps=30,tpad=stop_mode=clone:stop=1,trim=end_frame='+Math.round(plan.duration*30)+',setpts=PTS-STARTPTS,setsar=1[story]');
+    filters.push('['+input+':v]format=yuv420p,setsar=1[card]');
+    if (card.transition && card.transition !== 'cut') {
+      // Animate during the first half-second of card time using the final source frame.
+      filters.push('[story]split[body][tail]');
+      filters.push('[tail]trim=start_frame='+ (Math.round(plan.duration*30)-1) +
+        ',loop=loop=16:size=1:start=0,setpts=N/(30*TB),fps=30,settb=1/30[held]');
+      filters.push('[card]fps=30,settb=1/30[reveal]');
+      filters.push('[held][reveal]xfade=transition='+card.transition+':duration=0.5:offset=0,format=yuv420p[animatedcard]');
+      filters.push('[body][animatedcard]concat=n=2:v=1:a=0[social]');
+    } else {
+      filters.push('[story][card]concat=n=2:v=1:a=0[social]');
+    }
+    filters.push('[out]apad,atrim=duration='+sec(exportDuration)+'[socialaudio]');
+    picture = '[social]';
+    audio = '[socialaudio]';
+  }
+  args.push('-filter_complex', filters.join(';'), '-map', picture, '-map', audio);
   if (picture !== '0:v:0') args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-threads', '2');
   else args.push('-c:v', 'copy');
-  args.push('-c:a', 'aac', '-b:a', '192k', '-t', d, '-movflags', '+faststart', '-progress', 'pipe:1', join(dir, 'draft.mp4'));
+  args.push('-c:a', 'aac', '-b:a', '192k', '-t', sec(exportDuration), '-movflags', '+faststart', '-progress', 'pipe:1', join(dir, 'draft.mp4'));
   try {
     await run('ffmpeg', args, { cwd: dir, signal, timeout: 7200_000,
       onProgress: seconds => onUpdate({ progress: Math.min(0.96, 0.83 + 0.13 * seconds / plan.duration), stage: 'Encoding MP4' }) });
@@ -298,7 +323,7 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     if (studio || plan.captionTrack) await rm(layerDir, { recursive:true, force:true });
   }
   const output = await probe(join(dir, 'draft.mp4'));
-  if (!output.hasVideo || !output.hasAudio || Math.abs(output.duration - plan.duration) > Math.max(0.2, count / 30 + 0.05)) throw new Error('Output duration or streams did not match the edit plan. Review the source files and try again.');
+  if (!output.hasVideo || !output.hasAudio || Math.abs(output.duration - exportDuration) > Math.max(0.2, count / 30 + 0.05)) throw new Error('Output duration or streams did not match the edit plan. Review the source files and try again.');
   await writeFile(join(dir, 'edit-plan.json'), JSON.stringify(plan, null, 2));
   return { duration: output.duration, width: output.width, height: output.height };
 }

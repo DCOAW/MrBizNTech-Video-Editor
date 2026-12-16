@@ -243,3 +243,78 @@ test('render animated three-line overlay below top captions on entrance, hold an
     assert.ok(blue>115 && red<760 && red>blue+960*.07,'visible, separated panels at sample '+n+' blue='+blue+' red='+red);
   }
 });
+
+test('social card appends logo, CTA and website after footage on the export clock', {skip:!ff}, async t=>{
+  const projectDir=await workspace(t);
+  const {p,store}=fixture();
+  delete p.captionTrack;
+  const id='f828a820-b4cd-487c-a974-59cc43689ee5';
+  store.assets[0].id=id;
+  const shared=join(projectDir,'..','brand-assets');
+  await writeFile(join(shared,id),await readFile(join(shared,'logo')));
+  const card=p.settings.endCard={enabled:true,seconds:3,logoId:id,website:'onanother.world',cta:'See the next episode'};
+  for (const seconds of [3,4,5]){
+    card.seconds=seconds;
+    assert.equal(prepare(p,store).plan.exportDuration,3+seconds);
+  }
+  card.seconds=2;
+  assert.throws(()=>prepare(p,store),/card settings/);
+  card.seconds=3;
+  const {plan,snapshot}=prepare(p,store);
+  assert.equal(plan.duration,3);
+  await renderProject({plan,project:snapshot,projectDir,jobId:'social',onUpdate:()=>{}});
+  const file=join(projectDir,'jobs','social','draft.mp4');
+  const pixels=spawnSync('ffmpeg',['-v','error','-ss','5.8','-i',file,'-frames:v','1','-vf','scale=180:320','-pix_fmt','rgb24','-f','rawvideo','pipe:1']);
+  assert.equal(pixels.status,0);
+  const data=pixels.stdout;
+  function visible(top,bottom,predicate){
+    for(let i=top*180*3;i<bottom*180*3;i+=3) if(predicate(data[i],data[i+1],data[i+2])) return true;
+    return false;
+  }
+  assert.ok(visible(65,145,(r,g,b)=>r>200 && g<60 && b<60),'logo');
+  assert.ok(visible(154,197,(r,g,b)=>Math.min(r,g,b)>180),'CTA');
+  assert.ok(visible(220,247,(r,g,b)=>g>155 && g>b+35),'website');
+  const audio=spawnSync('ffmpeg',['-v','error','-ss','4','-i',file,'-t','1','-f','s16le','pipe:1']);
+  assert.ok(audio.stdout.length>1000 && audio.stdout.every(byte=>byte===0),'silent end card');
+});
+
+test('three motion reveals retain story length and render the chosen end card background', {skip:!ff}, async t=>{
+  const projectDir=await workspace(t);
+  const {p,store}=fixture();
+  delete p.captionTrack;
+  const logoId='10000000-0000-4000-8000-000000000001';
+  const imageId='10000000-0000-4000-8000-000000000002';
+  const shared=join(projectDir,'..','brand-assets');
+  store.assets[0].id=logoId;
+  store.assets.push({type:'backgrounds',id:imageId});
+  await writeFile(join(shared,logoId),await readFile(join(shared,'logo')));
+  const image=createCanvas(120,40), ctx=image.getContext('2d');
+  ctx.fillStyle='#0000ff';ctx.fillRect(0,0,120,40);
+  await writeFile(join(shared,imageId),await image.encode('png'));
+  const card=p.settings.endCard={enabled:true,seconds:3,logoId,website:'example.com',cta:'Follow along',
+    backgroundColor:'#00ff00',backgroundId:logoId};
+  assert.throws(()=>prepare(p,store),/available end card background/);
+  for(const transition of ['slideleft','wipeup','circleopen']){
+    card.transition=transition;
+    card.backgroundId=transition==='circleopen'?imageId:'';
+    const {snapshot,plan}=prepare(p,store);
+    const output=await renderProject({project:snapshot,plan,projectDir,jobId:transition,onUpdate:()=>{}});
+    assert.ok(Math.abs(output.duration-6)<.06);
+    const file=join(projectDir,'jobs',transition,'draft.mp4');
+    const sample=spawnSync('ffmpeg',['-v','error','-i',file,'-vf',
+      "select='eq(n,89)+eq(n,98)+eq(n,178)',scale=60:100",'-fps_mode','vfr','-pix_fmt','rgb24','-f','rawvideo','pipe:1']);
+    assert.equal(sample.status,0);
+    assert.equal(sample.stdout.length,60*100*3*3);
+    const channel=card.backgroundId?2:1;
+    const coverage=[0,1,2].map(frame=>{
+      let count=0;
+      for(let i=0;i<6000;i++){
+        const offset=(frame*6000+i)*3;
+        if(sample.stdout[offset+channel]>80 && sample.stdout[offset]<50) count++;
+      }
+      return count;
+    });
+    assert.ok(coverage[0]<10 && coverage[1]>50 && coverage[1]<coverage[2]-50 && coverage[2]>4000,
+      transition+' background coverage '+coverage.join(','));
+  }
+});
