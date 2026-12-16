@@ -12,10 +12,14 @@ Install **Node.js 22+** and **FFmpeg / ffprobe**. On a Mac with Homebrew:
 brew install node ffmpeg
 git clone https://github.com/DCOAW/MrBizNTech-Video-Editor.git
 cd MrBizNTech-Video-Editor
-npm ci --omit=dev
-npm run editor:check
-npm start
+./Start-Editor.command --setup
 ```
+
+For later launches, double-click **Start-Editor.command** in the root folder
+or run `./Start-Editor.command`. Run `./Start-Editor.command --check` for diagnostics.
+The one-time setup runs `npm ci --omit=dev` and replaces installed dependencies.
+If you already ran `npm ci`, skip setup. The launcher checks tools and runs
+`npm start`. Press **Control+C** to stop it.
 
 Open **http://localhost:4173** if a browser does not open automatically. Keep the
 terminal running. Series Studio uses a local Canvas renderer and requires no

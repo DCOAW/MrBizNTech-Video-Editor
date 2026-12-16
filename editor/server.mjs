@@ -17,7 +17,7 @@ import { prepare, prepareTimeline, validateEpisode, check } from './lib/series-p
 import { checkCanvas, thumbnail } from './lib/series-render.mjs';
 import { audioIds, defaults, outputDimensions, planOverlay, sortSceneClips, validateSettings } from './lib/plan.mjs';
 import { fonts } from './lib/overlay-design.mjs';
-import { checkTools, overlayPreview, probe, renderProject, run } from './lib/media.mjs';
+import { checkTools, overlayPreview, overlayWidth, probe, renderProject, run } from './lib/media.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const uuid = /^[a-f0-9-]{36}$/;
@@ -290,7 +290,11 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         if (action === 'caption-timeline' && req.method === 'POST') {
           const {plan} = prepareTimeline(await loadProject(id),studio.data);
           const {duration,segments,broll,interview,studio:info} = plan;
-          json(res,200,{duration,segments,broll,interview,cues:info?.episode.cues ?? []}); return;
+          const overlays = plan.overlays.map(item=>({...item,longest:overlayWidth(item)}));
+          const graphics = info && {brand:info.brand, scenes:info.scenes, episode:{
+            style:info.episode.style, keywords:info.episode.keywords, partnerLogos:info.episode.partnerLogos
+          }};
+          json(res,200,{duration,segments,broll,interview,overlays,graphics,cues:info?.episode.cues ?? []}); return;
         }
         if (action === 'auto-captions' && req.method === 'POST') {
           const {source,words} = await body(req);
@@ -415,6 +419,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         '/interview.mjs': ['../lib/interview.mjs','text/javascript'], '/interview.js': ['interview.js','text/javascript'],
         '/studio': ['studio.html', 'text/html; charset=utf-8'], '/studio.css': ['studio.css', 'text/css'],
         '/studio.js': ['studio.js', 'text/javascript'], '/series.mjs': ['../lib/series.mjs', 'text/javascript'],
+        '/text-layout.mjs': ['../lib/text-layout.mjs', 'text/javascript'],
         '/series-draw.mjs': ['../lib/series-draw.mjs', 'text/javascript'], '/': ['index.html', 'text/html; charset=utf-8'], '/app.js': ['app.js', 'text/javascript'], '/styles.css': ['styles.css', 'text/css'], '/favicon.svg': ['favicon.svg', 'image/svg+xml'],
         ...Object.fromEntries(Object.values(fonts).map(({ file }) => ['/fonts/' + file, ['../fonts/' + file, 'font/ttf']])),
         '/overlay-designer.js': ['overlay-designer.js', 'text/javascript'], '/overlay-design.mjs': ['../lib/overlay-design.mjs', 'text/javascript'] };

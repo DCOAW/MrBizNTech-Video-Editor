@@ -1,11 +1,9 @@
 // Canvas 2D runs in both the browser preview and the offline render worker.
 import { styles } from './series.mjs';
 
-export function safeZone(w, h, aspect) {
-  const [x, top, bottom] = { vertical: [0.1, 0.12, 0.21], portrait: [0.08, 0.09, 0.15],
-    landscape: [0.06, 0.08, 0.1], square: [0.08, 0.08, 0.12] }[aspect];
-  return { x: w*x, y: h*top, w: w*(1-2*x), h: h*(1-top-bottom) };
-}
+import { safeZone, textZones } from './text-layout.mjs';
+export { safeZone };
+
 function anchor(zone, position, w, h) {
   const x = position.endsWith('left') ? 0 : position.endsWith('right') ? 1 : 0.5;
   const y = position.startsWith('top') ? 0 : position.startsWith('bottom') ? 1 : position === 'lower-left' ? 0.68 : 0.5;
@@ -27,15 +25,17 @@ function lines(ctx, text, max) {
   return result;
 }
 
-export function drawStudio(ctx, studio, aspect, time, images, guides = false) {
+export function drawStudio(ctx, studio, aspect, time, images, guides = false, zones) {
   const { width: w, height: h } = ctx.canvas, unit = Math.min(w, h);
   ctx.clearRect(0, 0, w, h);
   const { brand: b, episode: e, scenes } = studio;
-  const { accent, motion } = styles[e.style], zone = safeZone(w, h, aspect);
+  const { accent, motion } = styles[e.style], frame = safeZone(w, h, aspect);
+  zones ??= textZones(w,h,aspect,null,studio);
   for (const scene of scenes) {
     if (time < scene.start || time >= scene.end) continue;
     const { kind, text, detail } = scene, t = b.templates[kind];
     const caption = kind === 'captions', lower = kind === 'speaker';
+    const reserved = zones.get(scene), zone = reserved ?? frame;
     const effect = t.motion || motion;
     const speed = Math.min(t.speed, (scene.end-scene.start)/3);
     const u = !speed || effect === 'still' ? 1 : Math.min(1, (time-scene.start)/speed, (scene.end-time)/speed);
@@ -46,13 +46,13 @@ export function drawStudio(ctx, studio, aspect, time, images, guides = false) {
       ctx.fillStyle = b[accent];
       ctx.fillRect(0, 0, w, h);
     }
-    const pad = unit*0.031;
+    const pad = Math.min(unit*0.031, zone.h*0.12);
     const fraction = { speaker:0.78, stat:0.83, outro:0.86, quote:0.92, captions:1 }[kind] ?? 0.94;
     const maxWidth = zone.w*fraction-2*pad;
     const face = t.font || (caption ? b.caption : lower ? b.secondary : b.primary);
     let size = unit * t.size * (kind === 'stat' ? 0.113 : lower || caption ? 0.055 : 0.074);
     const logos = kind === 'intro' ? b.logos.slice(0, 4) : kind === 'partner' ? e.partnerLogos : [];
-    const logoH = logos.length ? unit*0.13 : 0;
+    const logoH = logos.length ? Math.min(unit*0.13, zone.h*0.35) : 0;
     let rows, sub, small, height;
     do {
       ctx.font = size+'px series-'+face;
@@ -66,8 +66,16 @@ export function drawStudio(ctx, studio, aspect, time, images, guides = false) {
     } while (size > 1);
     ctx.font = size+'px series-'+face;
     const width = caption && rows.length === 1 ? Math.min(zone.w, ctx.measureText(rows[0]).width+2*pad) : maxWidth+2*pad;
-    const [x, y] = anchor(zone, t.anchors[aspect] || t.position, width, height);
-    ctx.translate(x+(effect === 'slide' ? -(1-v)*unit*0.2 : 0), y+(effect === 'rise' ? (1-v)*unit*0.14 : 0));
+    const position = t.anchors[aspect] || t.position;
+    const [x, preferredY] = anchor(frame, position, width, height);
+    const y = caption && reserved ? anchor(zone,position,width,height)[1]
+      : Math.max(zone.y, Math.min(preferredY+(zone.shift ?? 0), zone.y+zone.h-height));
+    // Keep the animated entrance and exit inside the same free space as the card.
+    if (reserved) {
+      ctx.beginPath(); ctx.rect(0,zone.y,w,zone.h); ctx.clip();
+    }
+    const rise = effect === 'rise' ? (1-v)*unit*0.14 : 0;
+    ctx.translate(x+(effect === 'slide' ? -(1-v)*unit*0.2 : 0), y+(reserved ? Math.min(rise,zone.y+zone.h-height-y) : rise));
     if (effect === 'zoom') {
       ctx.translate(width/2, height/2);
       ctx.scale(0.7+0.3*v, 0.7+0.3*v);
@@ -119,13 +127,13 @@ export function drawStudio(ctx, studio, aspect, time, images, guides = false) {
   }
   if (b.watermark !== 'off' && b.logos.length) {
     const size = unit*b.markSize;
-    const [x,y] = anchor(zone, b.watermark, size, size);
+    const [x,y] = anchor(frame, b.watermark, size, size);
     ctx.save(); ctx.globalAlpha = b.markOpacity;
     logo(ctx, images.get(b.logos[0]), x, y, size, size);
     ctx.restore();
   }
   if (guides) {
     ctx.save(); ctx.strokeStyle = '#cbf582'; ctx.lineWidth = 2;
-    ctx.setLineDash([10, 8]); ctx.strokeRect(zone.x, zone.y, zone.w, zone.h); ctx.restore();
+    ctx.setLineDash([10, 8]); ctx.strokeRect(frame.x, frame.y, frame.w, frame.h); ctx.restore();
   }
 }

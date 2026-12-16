@@ -1,7 +1,8 @@
 import { newCaptions, presets, regroup, drawCaptions, anchors, validateCaptions } from './captions.mjs';
 import { parseCaptions } from './series.mjs';
 import { fonts } from './overlay-design.mjs';
-import { safeZone } from './series-draw.mjs';
+import { drawStudio } from './series-draw.mjs';
+import { safeZone, textZones, overlayBox } from './text-layout.mjs';
 import { logoBytes } from './logo.js';
 
 const options=(list,value,esc)=>Object.entries(list).map(([key,name])=>
@@ -16,7 +17,41 @@ function loadFonts() {
   }));
 }
 
+// Match the export block and motion clock. Browser glyph metrics can differ
+// slightly from drawtext, especially for legacy system fonts.
+function drawOverlay(ctx,item,zone,time) {
+  const {width,height}=ctx.canvas, {appearance:a,lines}=item;
+  const {fontSize,pad,margin,leading,top,min,max}=overlayBox(item,width,height,item.longest,zone);
+  const m=a.motion, ramp=m && Math.min(m.seconds,(item.end-item.start)/3);
+  const into=m?.enter ? Math.max(0,1-(time-item.start)/ramp) : 0;
+  const out=m?.exit ? Math.max(0,1-(item.end-time)/ramp) : 0;
+  const shift=i=>(m?.enter?.[i]??0)*into**2+(m?.exit?.[i]??0)*out**2;
+  const y=zone ? Math.max(min,Math.min(max,top+height*shift(1))) : top+height*shift(1);
+  const [fill,opacity]=a.fill?.split('@') ?? [];
+  const alpha=(1-into)*(1-out);
+  ctx.save();
+  ctx.translate(width*shift(0),y);
+  ctx.font=fontSize+'px series-'+a.font;
+  function background(x,top,w,h) {
+    ctx.globalAlpha=alpha*Number(opacity??1);
+    ctx.fillStyle=fill.replace('0x','#');
+    ctx.fillRect(x,top,w,h);
+  }
+  if (fill && !a.padding && !a.legacy) background(margin,-pad,width-2*margin,leading*lines.length+2*pad);
+  lines.forEach((line,i)=>{
+    const w=ctx.measureText(line).width;
+    const x=a.align==='left'?margin+pad:a.align==='right'?width-margin-pad-w:(width-w)/2;
+    if (fill && (a.padding || a.legacy)) background(x-pad,i*leading-pad,w+2*pad,leading+2*pad);
+    ctx.globalAlpha=alpha;
+    ctx.fillStyle=a.color.replace('0x','#');
+    if (!fill) {ctx.lineWidth=Math.max(1,fontSize/12);ctx.strokeText(line,x,i*leading+fontSize);}
+    ctx.fillText(line,x,i*leading+fontSize);
+  });
+  ctx.restore();
+}
+
 export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,notify,esc,generate}) {
+  const artwork=new Map();
   const track=p.captionTrack ??= newCaptions();
   const root='/api/projects/'+p.id;
   let timeline, logos=[], image, logoRequest=0, selected=0;
@@ -53,7 +88,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
       <div id="cap-frame"><video muted playsinline preload="auto"></video><canvas></canvas></div>
       <label class="field">Timeline <output id="cap-clock"></output><input id="cap-seek" type="range" min="0" max="10" value="0" step="0.033333333"></label>
       <label class="check-label"><input id="cap-guides" type="checkbox"> Safe zone</label>
-      <p class="field-hint" id="cap-hint">Scrub to check placement. Transitions and other graphics appear in the rendered draft.</p>
+      <p class="field-hint" id="cap-hint">Scrub to check captions and titles together. Generate a draft to confirm exact text edges and transitions.</p>
       <button class="primary" data-cap="render">Generate draft ↗</button>
     </aside></div>`;
   const frame=$('#cap-frame'), canvas=$('canvas'), ctx=canvas.getContext('2d'), video=$('video'), seek=$('#cap-seek');
@@ -77,12 +112,17 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
         ${select('font','Caption font',faces,s.font)}
         ${select('position','Caption position',labels,s.position)}
         ${select('align','Alignment',{left:'Left',center:'Center',right:'Right'},s.align)}
+        <div id="cap-spacing" ${s.position.startsWith('top')?'':'hidden'}>
+          ${range('overlayOffset','Intro & overlay offset (%)',0,25,track.overlayOffset??0)}
+          <p class="field-hint">At 0, titles automatically clear the top captions. Add space as a percentage of frame height. The safe zone limits the shift.</p>
+        </div>
         ${range('size','Font size',24,130,s.size)}${range('lines','Maximum lines',1,3,s.lines)}
         ${color('color','Text color')}${color('accent','Highlight color')}
         ${color('background','Background color')}${range('opacity','Background opacity %',0,100,s.opacity)}
         ${range('padding','Background padding',0,40,s.padding)}${range('outline','Outline',0,10,s.outline)}
         ${range('shadow','Shadow',0,12,s.shadow)}${range('words','Words per group',1,12,s.words)}
-      </div><div class="cap-actions">${button('group','Regroup words')}${button('save','Save style')}${button('load','Use saved style')}</div>
+      </div>
+      <div class="cap-actions">${button('group','Regroup words')}${button('save','Save style')}${button('load','Use saved style')}</div>
       <p class="field-hint">Set opacity to zero for clear text backgrounds. Group size applies on generation or regrouping. Save style stores one custom look in this browser.</p>`;
   }
   function logoFields() {
@@ -104,7 +144,18 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
   function paint() {
     if (!screen.isConnected) return;
     ctx.clearRect(0,0,w,h);
-    drawCaptions(ctx,track,p.settings.aspect,Number(seek.value),image);
+    const time=Number(seek.value), aspect=p.settings.aspect;
+    const studio=timeline?.graphics, overlays=timeline?.overlays ?? [];
+    const zones=textZones(w,h,aspect,track,studio,overlays);
+    if (studio) {
+      const scenes=track.enabled && track.cues.length ? studio.scenes.filter(s=>s.kind!=='captions') : studio.scenes;
+      const brand=track.logo.id ? {...studio.brand,watermark:'off'} : studio.brand;
+      drawStudio(ctx,{...studio,scenes,brand},aspect,time,artwork,false,zones);
+    }
+    drawCaptions(ctx,track,aspect,time,image);
+    for (const item of overlays) {
+      if (time>=item.start && time<item.end) drawOverlay(ctx,item,zones.get(item),time);
+    }
     if ($('#cap-guides').checked) {
       const zone=safeZone(w,h,p.settings.aspect);
       ctx.save(); ctx.strokeStyle='#cbf582';ctx.setLineDash([6,5]);ctx.strokeRect(zone.x,zone.y,zone.w,zone.h);ctx.restore();
@@ -227,8 +278,10 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
         track.logo[control.slice(5)]=value;
         if (control==='logo.id') loadLogo().catch(fail);
       } else if (control==='enabled') track.enabled=value;
+      else if (control==='overlayOffset') track.overlayOffset=value;
       else {
         track.style[control]=value;
+        if (control==='position') $('#cap-spacing').hidden=!value.startsWith('top');
         $('#cap-preset').value='';
       }
     } else if (el.id==='cap-preset' && el.value) {
@@ -265,5 +318,10 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
     if(!screen.isConnected)return;
     timeline=result;seek.max=Math.max(0,result.duration-.001);
     preview(track.cues[0]?.start+.02 || 0);
+    const studio=result.graphics;
+    if (studio) for (const id of new Set([...studio.brand.logos.slice(0,4),...studio.episode.partnerLogos])) {
+      const asset=new Image(); asset.src='/api/series/assets/'+id;
+      asset.decode().then(()=>{artwork.set(id,asset);paint();}).catch(fail);
+    }
   }).catch(e=>report(e.message,true));
 }

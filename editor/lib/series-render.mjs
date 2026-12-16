@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeFile, readFile } from 'node:fs/promises';
 import { fonts } from './overlay-design.mjs';
+import { textZones } from './text-layout.mjs';
 import { drawStudio } from './series-draw.mjs';
 import { drawCaptions, starts } from './captions.mjs';
 import { styles } from './series.mjs';
@@ -73,6 +74,7 @@ export async function studioTrack(plan, dir, source, signal, onUpdate) {
   const canvas = createCanvas(width, height), ctx = canvas.getContext('2d');
   const images = studio ? await artwork(studio, source) : new Map();
   const track = plan.captionTrack;
+  const zones = textZones(width,height,settings.aspect,track,studio,plan.overlays);
   const logo = track?.logo.id && await (await canvasEngine()).loadImage(await readFile(source(track.logo.id)));
   const frames = new Set([0]), last = Math.round(duration*30);
   for (const cue of track?.cues ?? []) {
@@ -92,7 +94,7 @@ export async function studioTrack(plan, dir, source, signal, onUpdate) {
   for (const [i, n] of ticks.entries()) {
     signal?.throwIfAborted();
     if (i % 20 === 0) onUpdate({ stage: 'Drawing brand layers', progress: 0.78 + 0.05*i/ticks.length });
-    if (studio) drawStudio(ctx, studio, settings.aspect, n/30+1e-8, images);
+    if (studio) drawStudio(ctx, studio, settings.aspect, n/30+1e-8, images, false, zones);
     else ctx.clearRect(0,0,width,height);
     if (track) drawCaptions(ctx,track,settings.aspect,n/30+1e-8,logo);
     const file = 'layer-'+n+'.png';

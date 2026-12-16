@@ -15,26 +15,34 @@ Install Node.js 22+ and FFmpeg (which includes ffprobe). With
 brew install node ffmpeg
 git clone https://github.com/DCOAW/MrBizNTech-Video-Editor.git
 cd MrBizNTech-Video-Editor
-npm ci --omit=dev
-npm run editor:check
-npm start
+./Start-Editor.command --setup
 ```
 
-If you already cloned this repository, update your `main` branch after the PR is
-merged, then run `npm start` in the repository folder. The editor opens your
-browser at **http://localhost:4173**; open that address manually if needed.
-Keep Terminal open while editing or rendering. Stop with Ctrl+C. Restart with
-the same command to return to your saved projects.
+If you already installed dependencies, skip setup. After updating your checkout,
+double-click **Start-Editor.command** at the top of the repo or run
+`./Start-Editor.command` in Terminal. The old `scripts/Start-Editor.command`
+shortcut still works. If a ZIP download lost the executable bit, use
+`chmod +x Start-Editor.command` once.
 
-For [Series Studio](SERIES-STUDIO.md), run `npm ci --omit=dev` once from this
-folder after updating. This installs the local canvas renderer. Use `npm ci`
-instead if you also use HyperFrames, Playwright or development tools. Existing
-single-project editing still launches without the studio dependency.
-Run `npm run editor:check` to inspect FFmpeg filters and installed fonts.
+| Command | Result |
+| --- | --- |
+| `./Start-Editor.command` | Check local tools and run `npm start` to open the browser |
+| `./Start-Editor.command --check` | Print FFmpeg, ffprobe, filters and Canvas font diagnostics, then exit |
+| `./Start-Editor.command --no-open` | Run `npm run editor` without opening a browser |
+| `./Start-Editor.command --dev` | Run `npm run dev` with file watching |
+| `./Start-Editor.command --setup` | Reinstall production dependencies with `npm ci --omit=dev`, then check and start |
 
-Optional Finder launcher: double-click `scripts/Start-Editor.command`. If it is
-not executable, run `chmod +x scripts/Start-Editor.command` first. If Terminal
-cannot find Homebrew's Node, open a fresh Terminal and use `npm start` instead.
+Setup replaces `node_modules`. Use `npm ci` instead if you also use HyperFrames,
+Playwright or development tools. Normal launches leave installed packages alone.
+The launcher finds Homebrew's `ffmpeg-full` under `/usr/local` or `/opt/homebrew`
+and optional Whisper in `~/.herk-whisper/bin`. These PATH changes last only
+for this launch. Look for `drawtext` set to `true` for timed overlays and
+`series.ok` set to `true` for styled captions. Whisper is optional for imported
+subtitles and manually written captions.
+
+Open **http://localhost:4173** if needed. Keep Terminal open while editing or
+rendering. Press **Control+C** to stop. Use `PORT=4174 ./Start-Editor.command`
+if the default port is busy. The original `npm start` and `npm run editor` still work.
 
 ## Browser: GitHub Codespaces
 
@@ -153,9 +161,25 @@ spelling preserves word starts. Changing the word count or cue timing
 switches that group to estimated highlights. **Save style** keeps one
 custom style in this browser for reuse with **Use saved style**.
 
-Scrub the frame preview to check the design against camera footage and
+### Keep titles clear of captions
+
+Choose **Top left**, **Top** or **Top right** under **Caption position** to
+show **Intro & overlay offset (%)**. Leave it at **0** for automatic spacing or
+add up to **25%** of the frame height below the caption area. The offset is saved
+with this project and only applies to top-positioned styled captions.
+
+When their times intersect, timed overlays, Street Interview titles and Studio
+cards reserve space for the caption's maximum line count, padding and effects.
+The title holds its position through pauses between words and caption groups.
+The editor limits motion and extra spacing to fit the available height and
+shrinks oversized titles when needed. Center and bottom captions get automatic
+spacing too. Titles outside caption times retain their original placement.
+Keep logos clear manually. For Sound SRT files, use **Use Sound subtitles**
+to bring them into the styled track.
+
+Scrub the frame preview to check titles and captions against camera footage and
 B-roll. Enable **Safe zone** to see the guides. For full motion, transitions,
-audio and other graphics, use **Generate draft**. A browser that cannot
+audio and exact text edges, use **Generate draft**. A browser that cannot
 decode the source video may still display the text and logo.
 
 ### Add a watermark
@@ -236,7 +260,8 @@ whisper --help
 npm start
 ```
 
-Activate that environment in the same Terminal before later launches.
+The root launcher finds this environment automatically. If you launch with
+`npm start` directly, activate it in that same Terminal first.
 The first transcription downloads the base.en model. Processing runs on CPU.
 Audio stays on the host. Temporary WAV and transcription files are removed
 after the scan. Project data retains the words and cut choices.
