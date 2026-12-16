@@ -199,7 +199,7 @@ function renderEdit() {
       <label class="field">End (seconds)<input type="number" min="0" step="0.01" data-overlay="end" data-index="${i}" value="${item.end}"></label></div>
       ${designerMarkup(item, i, designerIndex === i)}
       <button class="secondary" data-action="remove-overlay" data-index="${i}">Remove overlay ${i + 1}</button></div>`).join('')}
-    <button class="secondary" data-action="add-overlay">Add text overlay ＋</button></div></div><aside class="panel plan-panel" id="plan-panel"></aside></div><div class="step-footer"><p>Review the plan, then generate a draft. You can revise and render another version.</p><div class="buttons"><button class="secondary" data-step="3">Captions & logo →</button><button class="primary" data-action="render">Generate draft ↗</button></div></div>`;
+    <button class="secondary" data-action="add-overlay">Add text overlay ＋</button></div></div><aside class="panel plan-panel" id="plan-panel"></aside></div><div class="step-footer"><p>Review the plan, then generate a draft. You can revise and render another version.</p><div class="buttons"><button class="secondary" data-step="3">Captions, zooms & logo →</button><button class="primary" data-action="render">Generate draft ↗</button></div></div>`;
   renderPlan();
   updateStylePreview();
 }

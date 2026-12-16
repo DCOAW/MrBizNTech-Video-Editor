@@ -1,6 +1,7 @@
 import { validateCaptions } from './captions.mjs';
 import { interviewEdit, validateInterview } from './interview.mjs';
 import { fonts } from './overlay-design.mjs';
+import { checkEvents } from './zoom.mjs';
 import { palette, positions, formats, styles, motions, easings, names, resolveBrand, compileScenes, newKit, newEpisode } from './series.mjs';
 import { buildPlan } from './plan.mjs';
 
@@ -66,6 +67,11 @@ export function validateEpisode(e, store) {
 // Resolve a fresh copy at queue time. Later kit edits never change a queued job.
 export function prepare(p, store) {
   const result = prepareTimeline(p, store);
+  const events = result.plan.settings.zoom?.events;
+  if (events?.length) {
+    checkEvents(events,result.plan);
+    result.plan.notes.push(events.length+' camera zooms on primary footage.');
+  }
   if (!p.captionTrack) return result;
   const track = validateCaptions(p.captionTrack,store.assets);
   const { plan, snapshot } = result;

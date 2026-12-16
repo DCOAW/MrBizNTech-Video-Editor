@@ -1,3 +1,4 @@
+import { zoomFilter } from './zoom.mjs';
 import { overlayBox, textZones } from './text-layout.mjs';
 import { srt } from './interview.mjs';
 import { studioTrack, thumbnail } from './series-render.mjs';
@@ -220,11 +221,16 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
   // Composite picture only, after transitions and before captions and titles.
   // The original audio graph and edit length never depend on the cutaways.
   let picture = '0:v:0';
-  if (plan.broll?.length) {
+  const moves = plan.settings.zoom?.events ?? [];
+  if (moves.length || plan.broll?.length) {
     // AAC priming can leave the last frame just short of a full tick.
     filters.push(`[0:v]setpts=PTS-STARTPTS,fps=30,tpad=stop_mode=clone:stop=1,trim=end_frame=${Math.round(plan.duration * 30)}[base]`);
     picture = '[base]';
-    for (const [i, cut] of plan.broll.entries()) {
+    if (moves.length) {
+      filters.push('[base]'+moves.map(zoomFilter).join(',')+'[camera]');
+      picture = '[camera]';
+    }
+    for (const [i, cut] of (plan.broll ?? []).entries()) {
       args.push('-threads', '1', '-protocol_whitelist', 'file,pipe', '-ss', sec(cut.sourceStart),
         '-t', sec(cut.duration), '-i', source(cut.assetId));
       const start = Math.round(cut.start * 30), end = Math.round(cut.end * 30);
@@ -251,7 +257,7 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
       throw error;
     }
     args.push('-protocol_whitelist', 'file', '-f', 'concat', '-safe', '0', '-i', 'layers/layers.ffconcat');
-    if (!plan.broll?.length) {
+    if (picture === '0:v:0') {
       filters.push('[0:v]setpts=PTS-STARTPTS[main]');
       picture = '[main]';
     }

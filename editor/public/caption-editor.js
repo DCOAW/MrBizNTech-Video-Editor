@@ -1,3 +1,4 @@
+import { zoomEditor } from './zoom-editor.js';
 import { newCaptions, presets, regroup, drawCaptions, anchors, validateCaptions } from './captions.mjs';
 import { parseCaptions } from './series.mjs';
 import { fonts } from './overlay-design.mjs';
@@ -61,7 +62,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
   const color=(key,label)=>`<label class="field">${label}<input type="color" value="${track.style[key]}" data-control="${key}"></label>`;
   const range=(key,label,min,max,n)=>`<label class="field">${label}<output>${n}</output><input type="range" min="${min}" max="${max}" value="${n}" data-control="${key}"></label>`;
   const check=(key,label,value)=>`<label class="check-label"><input type="checkbox" data-control="${key}" ${value?'checked':''}> ${label}</label>`;
-  screen.innerHTML=`<div class="section-heading"><div><h2>Captions & brand logo</h2>
+  screen.innerHTML=`<div class="section-heading"><div><h2>Captions, zooms & brand logo</h2>
     <p class="description">Set timing after trimming your footage. Check the words against the finished edit.</p></div>
     <span class="tag">STEP 04 / CAPTIONS</span></div>
     <div class="cap-layout"><div class="cap-tools">
@@ -76,8 +77,9 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
         <p role="status" id="cap-status"></p>
         <div id="cap-list"></div>
       </section>
-      <section class="panel"><div class="eyebrow">02 / CAPTION STYLE</div><div id="cap-style"></div></section>
-      <section class="panel"><div class="eyebrow">03 / PERSISTENT BRAND LOGO</div>
+      <section class="panel" id="zoom-panel"></section>
+      <section class="panel"><div class="eyebrow">03 / CAPTION STYLE</div><div id="cap-style"></div></section>
+      <section class="panel"><div class="eyebrow">04 / PERSISTENT BRAND LOGO</div>
         <div id="cap-logo"></div>
         <input type="file" class="file-input" id="logo-file" accept=".png,.svg">
         <div class="cap-actions">${button('upload','Upload PNG or SVG')}</div>
@@ -96,6 +98,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
   canvas.width=w; canvas.height=h;
   frame.classList.add(p.settings.aspect);
   video.classList.toggle('cover',p.settings.framing==='cover');
+  const zoom=zoomEditor({panel:$('#zoom-panel'),p,track,timeline:()=>timeline,preview,changed,esc,seek,video});
   function report(message,error=false) {
     if (!screen.isConnected) return;
     $('#cap-status').textContent=message; $('#cap-status').classList.toggle('error-text',error);
@@ -133,13 +136,14 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
       ${range('logo.size','Logo width %',4,40,l.size)}${range('logo.opacity','Logo opacity %',1,100,l.opacity)}</div>`;
   }
   function list() {
+    zoom.invalidate();
     $('#cap-list').innerHTML=`<div class="cap-actions"><strong>${track.cues.length} caption groups</strong>${track.cues.length?button('clear','Clear captions'):''}</div>
       <p class="field-hint">Jump to a group by number. Times are in seconds. Move the preview slider to a gap before adding text.</p>
       <div class="cap-rows">${track.cues.map((c,i)=>`<article data-row="${i}">
       <div class="cap-actions">${button('jump','▷ '+(i+1))}
       ${['start','end'].map(k=>`<label class="field">${k} (s)<input type="number" min="0" step=".01" data-cue="${k}" value="${Number(c[k].toFixed(3))}"></label>`).join('')}
       <button class="icon-button" data-cap="remove" aria-label="Remove caption ${i+1}">×</button></div>
-      <textarea rows="2" data-cue="text" maxlength="250" aria-label="Caption ${i+1}">${esc(c.text)}</textarea></article>`).join('')}</div>`;
+      <textarea rows="2" data-cue="text" maxlength="250" aria-label="Caption ${i+1}">${esc(c.text)}</textarea>${button('zoom','＋ Zoom this line')}</article>`).join('')}</div>`;
   }
   function paint() {
     if (!screen.isConnected) return;
@@ -173,8 +177,9 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
     if (!screen.isConnected) return;
     if (time!=null) seek.value=time;
     const t=Number(seek.value);
-    $('#cap-clock').textContent=t.toFixed(2)+'s';
     const cut=timeline?.broll.find(b=>t>=b.start && t<b.end);
+    const scale=zoom.paint(t,cut);
+    $('#cap-clock').textContent=t.toFixed(2)+'s · '+Math.round(scale*100)+'%';
     const segment=timeline?.segments.findLast(s=>t>=s.timelineStart);
     if (segment) {
       let offset=t-segment.timelineStart;
@@ -203,6 +208,12 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
   async function action(key,index) {
     const cues=track.cues;
     switch(key) {
+      case 'zoom': {
+        const c=cues[index];
+        zoom.line((c.start+c.end)/2);
+        report('Zoom added. Adjust timing and framing in Camera motion.');
+        return;
+      }
       case 'render': return generate();
       case 'upload': return $('#logo-file').click();
       case 'file': return $('#sub-file').click();
@@ -266,6 +277,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
     const el=event.target, {control,cue}=el.dataset;
     if (el===seek || el.id==='cap-guides') {preview();return;}
     if (cue) {
+      zoom.invalidate();
       selected=Number(el.closest('[data-row]').dataset.row);
       const c=track.cues[selected];
       c[cue]=cue==='text'?el.value:Number(el.value);
@@ -316,7 +328,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
   }).catch(fail);
   if(p.clips.length) saveNow().then(()=>api(root+'/caption-timeline',{method:'POST'})).then(result=>{
     if(!screen.isConnected)return;
-    timeline=result;seek.max=Math.max(0,result.duration-.001);
+    timeline=result;zoom.draw();seek.max=Math.max(0,result.duration-.001);
     preview(track.cues[0]?.start+.02 || 0);
     const studio=result.graphics;
     if (studio) for (const id of new Set([...studio.brand.logos.slice(0,4),...studio.episode.partnerLogos])) {
