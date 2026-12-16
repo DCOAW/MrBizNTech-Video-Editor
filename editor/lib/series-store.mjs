@@ -52,22 +52,23 @@ export async function openStudio(dataDir, atomic) {
   async function upload(req, params) {
     const name = params.get('name') || '', type = params.get('type');
     const isLogo = type === 'logos';
-    check(name && name.length <= 240 && ['logos','music','sounds'].includes(type), 'Choose a logo, music or sound file.');
+    const isImage = isLogo || type === 'backgrounds';
+    check(name && name.length <= 240 && (isImage || ['music','sounds'].includes(type)), 'Choose a supported library file.');
     const ext = extname(name).toLowerCase();
-    check(isLogo ? ['.svg','.png'].includes(ext) : ['.mp3','.m4a','.wav','.ogg','.flac','.aac'].includes(ext), 'Unsupported library format.');
+    check(isImage ? (isLogo ? ['.svg','.png'] : ['.png','.jpg','.jpeg','.webp']).includes(ext) : ['.mp3','.m4a','.wav','.ogg','.flac','.aac'].includes(ext), 'Unsupported library format.');
     const id = randomUUID(), file = join(dir, id);
     try {
       let bytes = 0;
       const incoming = async function* () {
         for await (const chunk of req) {
           bytes += chunk.length;
-          check(bytes <= (isLogo ? 16 : 256)*1024**2, 'Logo limit is 16 MB. Audio limit is 256 MB.');
+          check(bytes <= (isImage ? 16 : 256)*1024**2, 'Image limit is 16 MB. Audio limit is 256 MB.');
           yield chunk;
         }
       };
       await writeFile(file, incoming(), { flag: 'wx' });
       let duration;
-      if (isLogo) await writeFile(file, await normalizeLogo(await readFile(file)));
+      if (isImage) await writeFile(file, await normalizeLogo(await readFile(file)));
       else {
         const meta = await probe(file);
         check(meta.hasAudio, 'This file has no audio track.');

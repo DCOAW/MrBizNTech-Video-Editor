@@ -85,6 +85,13 @@ try {
   await page.waitForFunction(()=>document.querySelector('[data-control="logo.id"]').value);
   await control('logo.position').selectOption('bottom-left');
   await control('card.enabled').check();
+  await control('card.transition').selectOption('slideleft');
+  await control('card.backgroundColor').fill('#123456');
+  const photo=join(scratch,'background.jpg');
+  await run('ffmpeg',['-v','error','-f','lavfi','-i','color=orange:s=240x160','-frames:v','1','-threads','1',photo]);
+  await page.locator('#background-file').setInputFiles(photo);
+  await page.waitForFunction(()=>document.querySelector('[data-control="card.backgroundId"]').value);
+  const background=await control('card.backgroundId').inputValue();
   await control('card.logoId').selectOption(await control('logo.id').inputValue());
   await control('card.website').fill('onanother.world');
   await control('card.cta').fill('Discover new worlds');
@@ -121,6 +128,10 @@ try {
   await page.getByText('Your first draft is waiting.').waitFor();
   await page.locator('.step[data-step="3"]').click();
   await page.waitForFunction(()=>document.querySelector('[data-control="logo.id"]').value);
+  assert.equal(await control('card.backgroundId').inputValue(),background);
+  assert.equal(await control('card.backgroundColor').inputValue(),'#123456');
+  assert.equal(await control('card.transition').inputValue(),'slideleft');
+  await control('card.backgroundId').selectOption('');
   assert.equal(await control('position').inputValue(),'top');
   assert.equal(await control('overlayOffset').inputValue(),'8');
   assert.equal(await control('font').inputValue(),'archivo');

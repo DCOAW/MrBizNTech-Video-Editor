@@ -78,6 +78,11 @@ export function prepare(p, store) {
     check(logo && card.website.trim() && card.cta.trim(), 'Choose a logo and enter website and CTA text for the social end card.');
     if (!result.snapshot.assets.some(asset => asset.id === logo.id))
       result.snapshot.assets.push({...logo,shared:true,role:'logos',storageName:logo.id});
+    if (card.backgroundId) {
+      const background = store.assets.find(asset => asset.type === 'backgrounds' && asset.id === card.backgroundId);
+      check(background, 'Choose an available end card background.');
+      result.snapshot.assets.push({...background,shared:true,role:'backgrounds',storageName:background.id});
+    }
     result.plan.exportDuration = result.plan.duration + card.seconds;
     result.plan.notes.push('Social end card adds '+card.seconds+' seconds after the edit.');
   }

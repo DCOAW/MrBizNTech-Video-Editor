@@ -484,4 +484,8 @@ Open **Review**, select the draft under **Draft history**, then choose **Rename 
 
 ## Append a social end card
 
-In **Captions → Social end card**, enable **Append an end card**. Select a shared logo or upload a PNG or SVG, enter the website as you want it displayed and write a short call to action. Choose 3, 4 or 5 seconds. The default is 4 seconds. Generate a draft and review the final seconds. The full-screen card uses a dark background, displays the URL as text and appends silence after the edited soundtrack.
+In **Captions → Social end card**, enable **Append an end card**. Select a shared logo or upload a PNG or SVG, enter the website as you want it displayed and write a short call to action. Choose 3, 4 or 5 seconds. The default is 4 seconds. Generate a draft and review the final seconds. The full-screen card displays the URL as text and appends silence after the edited soundtrack.
+
+Under **Transition to end card**, choose **Cut**, **Slide left**, **Wipe up** or **Circle reveal**. Each animated transition starts when the footage ends and uses the first half-second of the card. The default is a cut.
+
+Use **Background color** for a solid fill, or upload a PNG, JPEG or WebP under 16 MB and select it under **Background image**. Images are centered, cropped to fill the export frame and darkened for text readability. Select **Use solid color** to return to your chosen color.

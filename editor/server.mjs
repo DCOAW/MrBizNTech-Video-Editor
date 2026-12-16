@@ -217,7 +217,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
       if (shared && ['GET','HEAD'].includes(req.method)) {
         const a = studio.data.assets.find(a => a.id === shared[1]);
         check(a, 'Asset not found.');
-        await serveFile(req, res, join(studio.dir, a.id), a.type === 'logos' ? 'image/png' : types[extname(a.name).toLowerCase()]); return;
+        await serveFile(req, res, join(studio.dir, a.id), ['logos','backgrounds'].includes(a.type) ? 'image/png' : types[extname(a.name).toLowerCase()]); return;
       }
       if (['/api/series/kits','/api/series/campaigns'].includes(pathname) && req.method === 'POST') {
         json(res, 200, await studio.save(pathname.split('/').at(-1), await body(req))); return;

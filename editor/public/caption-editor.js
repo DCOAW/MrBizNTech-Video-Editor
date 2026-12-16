@@ -4,7 +4,7 @@ import { parseCaptions } from './series.mjs';
 import { fonts } from './overlay-design.mjs';
 import { drawStudio } from './series-draw.mjs';
 import { safeZone, textZones, overlayBox } from './text-layout.mjs';
-import { logoBytes } from './logo.js';
+import { logoBytes, backgroundBytes } from './logo.js';
 
 const options=(list,value,esc)=>Object.entries(list).map(([key,name])=>
   `<option value="${esc(key)}" ${key===value?'selected':''}>${esc(name)}</option>`).join('');
@@ -56,7 +56,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
   const track=p.captionTrack ??= newCaptions();
   const card=p.settings.endCard ?? {enabled:false,seconds:4,logoId:'',website:'',cta:''};
   const root='/api/projects/'+p.id;
-  let timeline, logos=[], image, logoRequest=0, selected=0;
+  let timeline, logos=[], backgrounds=[], image, logoRequest=0, selected=0;
   const $=selector=>screen.querySelector(selector);
   const button=(key,label)=>`<button class="secondary" data-cap="${key}">${label}</button>`;
   const select=(key,label,items,value)=>`<label class="field">${label}<select data-control="${key}">${options(items,value,esc)}</select></label>`;
@@ -90,6 +90,11 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
         ${check('card.enabled','Append an end card',card.enabled)}
         <div id="card-fields" ${card.enabled?'':'hidden'}>
           ${select('card.seconds','End card duration',{'3':'3 seconds','4':'4 seconds','5':'5 seconds'},String(card.seconds))}
+          ${select('card.transition','Transition to end card',{cut:'Cut',slideleft:'Slide left',wipeup:'Wipe up',circleopen:'Circle reveal'},card.transition??'cut')}
+          <label class="field">Background color<input type="color" data-control="card.backgroundColor" value="${esc(card.backgroundColor??'#101713')}"></label>
+          <div id="card-background"></div>
+          <input type="file" class="file-input" id="background-file" accept=".png,.jpg,.jpeg,.webp">
+          ${button('background-upload','Upload background image')}
           <div id="card-logo"></div>
           <input type="file" class="file-input" id="card-file" accept=".png,.svg">
           ${button('card-upload','Upload end card logo')}
@@ -142,6 +147,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
       <p class="field-hint">Set opacity to zero for clear text backgrounds. Group size applies on generation or regrouping. Save style stores one custom look in this browser.</p>`;
   }
   function logoFields() {
+    $('#card-background').innerHTML=select('card.backgroundId','Background image',{'':'Use solid color',...Object.fromEntries(backgrounds.map(a=>[a.id,a.name]))},card.backgroundId??'');
     $('#card-logo').innerHTML=select('card.logoId','End card logo',{'':'Choose a logo',...Object.fromEntries(logos.map(a=>[a.id,a.name]))},card.logoId);
     const l=track.logo;
     $('#cap-logo').innerHTML=`<div class="cap-grid">
@@ -229,6 +235,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
         return;
       }
       case 'render': return generate();
+      case 'background-upload': return $('#background-file').click();
       case 'card-upload': return $('#card-file').click();
       case 'upload': return $('#logo-file').click();
       case 'file': return $('#sub-file').click();
@@ -326,7 +333,14 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
     if (!file) return;
     el.value='';
     busy(async()=>{
-      if (el.id==='logo-file' || el.id==='card-file') {
+      if (el.id==='background-file') {
+        const asset=await api('/api/series/assets?'+new URLSearchParams({type:'backgrounds',name:file.name}),
+          {method:'POST',headers:{'Content-Type':'image/png'},body:await backgroundBytes(file)});
+        backgrounds.push(asset);
+        card.backgroundId=asset.id;
+        p.settings.endCard=card;
+        logoFields();changed();
+      } else if (el.id==='logo-file' || el.id==='card-file') {
         const asset=await api('/api/series/assets?'+new URLSearchParams({type:'logos',name:file.name}),
           {method:'POST',headers:{'Content-Type':'image/png'},body:await logoBytes(file)});
         logos.push(asset);
@@ -344,6 +358,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
   loadLogo().catch(fail);
   api('/api/series').then(data=>{
     if(!screen.isConnected) return;
+    backgrounds=[...new Map([...data.assets.filter(a=>a.type==='backgrounds'),...backgrounds].map(a=>[a.id,a])).values()];
     logos=[...new Map([...data.assets.filter(a=>a.type==='logos'),...logos].map(a=>[a.id,a])).values()];
     logoFields();
   }).catch(fail);

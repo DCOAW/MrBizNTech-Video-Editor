@@ -292,12 +292,22 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
   const exportDuration = plan.exportDuration ?? plan.duration;
   if (card?.enabled) {
     const file = join(dir,'end-card.png');
-    await writeFile(file, await endCardImage(plan,source(card.logoId)));
+    await writeFile(file, await endCardImage(plan,source(card.logoId),card.backgroundId && source(card.backgroundId)));
     args.push('-loop','1','-framerate','30','-t',String(card.seconds),'-i',file);
     const base = picture === '0:v:0' ? '[0:v]' : picture;
     filters.push(base+'fps=30,tpad=stop_mode=clone:stop=1,trim=end_frame='+Math.round(plan.duration*30)+',setpts=PTS-STARTPTS,setsar=1[story]');
     filters.push('['+input+':v]format=yuv420p,setsar=1[card]');
-    filters.push('[story][card]concat=n=2:v=1:a=0[social]');
+    if (card.transition && card.transition !== 'cut') {
+      // Animate during the first half-second of card time using the final source frame.
+      filters.push('[story]split[body][tail]');
+      filters.push('[tail]trim=start_frame='+ (Math.round(plan.duration*30)-1) +
+        ',loop=loop=16:size=1:start=0,setpts=N/(30*TB),fps=30,settb=1/30[held]');
+      filters.push('[card]fps=30,settb=1/30[reveal]');
+      filters.push('[held][reveal]xfade=transition='+card.transition+':duration=0.5:offset=0,format=yuv420p[animatedcard]');
+      filters.push('[body][animatedcard]concat=n=2:v=1:a=0[social]');
+    } else {
+      filters.push('[story][card]concat=n=2:v=1:a=0[social]');
+    }
     filters.push('[out]apad,atrim=duration='+sec(exportDuration)+'[socialaudio]');
     picture = '[social]';
     audio = '[socialaudio]';

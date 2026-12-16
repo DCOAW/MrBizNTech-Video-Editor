@@ -43,12 +43,17 @@ export function validateSettings(input = {}) {
   if (s.brollEvery !== 0) number(s.brollEvery, 'B-roll interval', 0.1, 7200);
   if (s.endCard != null) {
     const {enabled,seconds,logoId,website,cta} = s.endCard;
+    const {transition='cut',backgroundColor='#101713',backgroundId=''} = s.endCard;
+    if (!['cut','slideleft','wipeup','circleopen'].includes(transition) ||
+        typeof backgroundColor!=='string' || !/^#[a-f0-9]{6}$/i.test(backgroundColor) ||
+        typeof backgroundId!=='string' || (backgroundId && !/^[a-f0-9-]{36}$/.test(backgroundId)))
+      throw new Error('Choose a listed end card transition, color and background image.');
     if (typeof enabled !== 'boolean' || ![3,4,5].includes(seconds) ||
         typeof logoId !== 'string' || (logoId && !/^[a-f0-9-]{36}$/.test(logoId)) ||
         typeof website !== 'string' || website.length > 120 ||
         typeof cta !== 'string' || cta.length > 140)
       throw new Error('Check the social end card settings.');
-    s.endCard = {enabled,seconds,logoId,website,cta};
+    s.endCard = {enabled,seconds,logoId,website,cta,transition,backgroundColor,backgroundId};
   }
   s.zoom = validateZoom(s.zoom);
   const cuts = s.broll ?? [];
