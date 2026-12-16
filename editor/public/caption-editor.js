@@ -54,6 +54,7 @@ function drawOverlay(ctx,item,zone,time) {
 export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,notify,esc,generate}) {
   const artwork=new Map();
   const track=p.captionTrack ??= newCaptions();
+  const card=p.settings.endCard ?? {enabled:false,seconds:4,logoId:'',website:'',cta:''};
   const root='/api/projects/'+p.id;
   let timeline, logos=[], image, logoRequest=0, selected=0;
   const $=selector=>screen.querySelector(selector);
@@ -84,6 +85,18 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
         <input type="file" class="file-input" id="logo-file" accept=".png,.svg">
         <div class="cap-actions">${button('upload','Upload PNG or SVG')}</div>
         <p class="field-hint">Saved in the shared brand library. A selected logo replaces the episode watermark for this project and stays visible throughout the video.</p>
+      </section>
+      <section class="panel"><h3>Social end card</h3>
+        ${check('card.enabled','Append an end card',card.enabled)}
+        <div id="card-fields" ${card.enabled?'':'hidden'}>
+          ${select('card.seconds','End card duration',{'3':'3 seconds','4':'4 seconds','5':'5 seconds'},String(card.seconds))}
+          <div id="card-logo"></div>
+          <input type="file" class="file-input" id="card-file" accept=".png,.svg">
+          ${button('card-upload','Upload end card logo')}
+          <label class="field">Website text<input data-control="card.website" maxlength="120" placeholder="onanother.world" value="${esc(card.website)}"></label>
+          <label class="field">Call to action<input data-control="card.cta" maxlength="140" placeholder="Follow for the next episode" value="${esc(card.cta)}"></label>
+          <p class="field-hint">The card plays after your footage with a silent audio track. Website text is visible in the video.</p>
+        </div>
       </section>
     </div>
     <aside class="panel cap-preview"><div class="eyebrow">FRAME PREVIEW</div>
@@ -129,6 +142,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
       <p class="field-hint">Set opacity to zero for clear text backgrounds. Group size applies on generation or regrouping. Save style stores one custom look in this browser.</p>`;
   }
   function logoFields() {
+    $('#card-logo').innerHTML=select('card.logoId','End card logo',{'':'Choose a logo',...Object.fromEntries(logos.map(a=>[a.id,a.name]))},card.logoId);
     const l=track.logo;
     $('#cap-logo').innerHTML=`<div class="cap-grid">
       ${select('logo.id','Brand logo',{'':'Use project default',...Object.fromEntries(logos.map(a=>[a.id,a.name]))},l.id)}
@@ -215,6 +229,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
         return;
       }
       case 'render': return generate();
+      case 'card-upload': return $('#card-file').click();
       case 'upload': return $('#logo-file').click();
       case 'file': return $('#sub-file').click();
       case 'jump': selected=index;preview(cues[index].start+.02);return;
@@ -286,7 +301,11 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
     } else if (control) {
       const value=el.type==='checkbox'?el.checked:el.type==='range'?Number(el.value):el.value;
       if (el.type==='range') el.previousElementSibling.textContent=value;
-      if (control.startsWith('logo.')) {
+      if (control.startsWith('card.')) {
+        card[control.slice(5)]=control==='card.seconds'?Number(value):value;
+        p.settings.endCard=card;
+        $('#card-fields').hidden=!card.enabled;
+      } else if (control.startsWith('logo.')) {
         track.logo[control.slice(5)]=value;
         if (control==='logo.id') loadLogo().catch(fail);
       } else if (control==='enabled') track.enabled=value;
@@ -307,10 +326,12 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
     if (!file) return;
     el.value='';
     busy(async()=>{
-      if (el.id==='logo-file') {
+      if (el.id==='logo-file' || el.id==='card-file') {
         const asset=await api('/api/series/assets?'+new URLSearchParams({type:'logos',name:file.name}),
           {method:'POST',headers:{'Content-Type':'image/png'},body:await logoBytes(file)});
-        logos.push(asset);track.logo.id=asset.id;
+        logos.push(asset);
+        if (el.id==='card-file') {card.logoId=asset.id;p.settings.endCard=card;}
+        else track.logo.id=asset.id;
         logoFields();changed();await loadLogo();
       } else if (confirmReplace()) {
         if (file.size>2000000) throw new Error('Use a subtitle file under 2 MB.');

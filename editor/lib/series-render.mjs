@@ -103,3 +103,39 @@ export async function studioTrack(plan, dir, source, signal, onUpdate) {
   }
   await writeFile(join(dir, 'layers.ffconcat'), manifest.join('\n')+'\n');
 }
+
+export async function endCardImage(plan, logoPath) {
+  const {createCanvas,loadImage} = await canvasEngine();
+  const {width,height} = plan;
+  const {cta,website} = plan.settings.endCard;
+  const canvas = createCanvas(width,height);
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = '#101713';
+  ctx.fillRect(0,0,width,height);
+  const mark = await loadImage(await readFile(logoPath));
+  const scale = Math.min(width*.55/mark.width,height*.24/mark.height);
+  ctx.drawImage(mark,(width-mark.width*scale)/2,height*.33-mark.height*scale/2,mark.width*scale,mark.height*scale);
+  const unit = Math.min(width,height);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  const maxWidth = width*.78;
+  let size = unit*.066, rows;
+  do {
+    ctx.font = size+'px series-barlow';
+    rows = [''];
+    for (const word of cta.trim().split(/\s+/)) {
+      const last = rows.length-1;
+      const line = (rows[last]+' '+word).trim();
+      if (rows[last] && ctx.measureText(line).width > maxWidth) rows.push(word);
+      else rows[last] = line;
+    }
+    if (rows.length<=3) break;
+    size *= .9;
+  } while (size>6);
+  ctx.fillStyle = '#ffffff';
+  rows.forEach((line,index)=>ctx.fillText(line,width/2,height*.55+(index-(rows.length-1)/2)*size*1.15,maxWidth));
+  ctx.font = unit*.044+'px series-sans';
+  ctx.fillStyle = '#cbf582';
+  ctx.fillText(website.trim(),width/2,height*.73,maxWidth);
+  return canvas.encode('png');
+}

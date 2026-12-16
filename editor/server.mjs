@@ -72,7 +72,12 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
   let previewsRunning = 0;
   let active = null, pumping = null, closing = false;
   const location = id => { if (!uuid.test(id)) throw new Error('Invalid project id.'); return join(dataDir, id); };
-  const loadProject = async id => JSON.parse(await readFile(join(location(id), 'project.json'), 'utf8'));
+  const loadProject = async id => {
+    const project = JSON.parse(await readFile(join(location(id), 'project.json'), 'utf8'));
+    project.jobs.forEach((job, index) => { job.version ??= index + 1; });
+    project.nextVersion ??= project.jobs.length + 1;
+    return project;
+  };
   const mutate = async (id, fn) => {
     check(!deleting.has(id), 'This project is being deleted.');
     const previous = locks.get(id) ?? Promise.resolve();
@@ -138,11 +143,11 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
       const jobId = randomUUID(), createdAt = new Date().toISOString();
       try {
         const { plan, snapshot } = prepare(p, studio.data);
-        p.jobs.push({ id: jobId, status: 'queued', stage: 'Queued', progress: 0, createdAt, plan, snapshot });
+        p.jobs.push({ id: jobId, version: p.nextVersion++, status: 'queued', stage: 'Queued', progress: 0, createdAt, plan, snapshot });
         item = { projectId: id, jobId, plan, snapshot };
       } catch (error) {
         if (!batch) throw error;
-        p.jobs.push({ id: jobId, createdAt, status: 'failed', stage: 'Check settings', error: error.message, progress: 0 });
+        p.jobs.push({ id: jobId, version: p.nextVersion++, createdAt, status: 'failed', stage: 'Check settings', error: error.message, progress: 0 });
       }
     });
     if (item) { queue.push(item); void pump(); }
@@ -389,6 +394,26 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         if (action === 'jobs' && req.method === 'POST') {
           json(res, 202, await enqueue(id)); return;
         }
+        const versionRoute = /^jobs\/([a-f0-9-]{36})$/.exec(action);
+        if (versionRoute && ['PATCH','DELETE'].includes(req.method)) {
+          const name = req.method === 'PATCH' ? (await body(req)).name : null;
+          const project = await mutate(id, async p => {
+            const index = p.jobs.findIndex(j => j.id === versionRoute[1]);
+            check(index >= 0, 'This version no longer exists.');
+            const job = p.jobs[index];
+            if (req.method === 'PATCH') {
+              check(typeof name === 'string' && name.trim() && name.trim().length <= 80,
+                'Enter a version name of 1–80 characters.');
+              job.name = name.trim();
+            } else {
+              check(!['queued','running'].includes(job.status) && active?.jobId !== job.id,
+                'Finish or cancel this render before deleting its version.');
+              await rm(join(location(id),'jobs',job.id), {recursive:true,force:true,maxRetries:3});
+              p.jobs.splice(index,1);
+            }
+          });
+          json(res,200,publicProject(project)); return;
+        }
         const jobRoute = /^jobs\/([a-f0-9-]{36})\/(video|plan|captions|cancel|thumbnail)$/.exec(action);
         if (jobRoute) {
           const project = await loadProject(id), job = project.jobs.find(j => j.id === jobRoute[1]);
@@ -400,7 +425,11 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
             json(res, 200, { ok: true }); return;
           }
           if (['GET', 'HEAD'].includes(req.method) && job.status === 'completed') {
-            if (jobRoute[2] === 'video') await serveFile(req, res, join(location(id), 'jobs', job.id, 'draft.mp4'), 'video/mp4', url.searchParams.has('download') ? `${project.name}-${job.id.slice(0, 8)}.mp4` : undefined);
+            if (jobRoute[2] === 'video') {
+              const label = job.name?.replace(/[^\p{L}\p{N} _-]/gu,'-') || project.name;
+              await serveFile(req,res,join(location(id),'jobs',job.id,'draft.mp4'),'video/mp4',
+                url.searchParams.has('download') ? label+'-'+job.id.slice(0,8)+'.mp4' : undefined);
+            }
             else if (jobRoute[2] === 'plan') json(res, 200, job.plan);
             else if (jobRoute[2] === 'thumbnail') {
               check(job.plan.studio,'No thumbnail for this draft.');

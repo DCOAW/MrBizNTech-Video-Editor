@@ -288,3 +288,27 @@ test('an in-flight upload protects only its own project until the upload finishe
   assert.equal((await upload).status,201);
   assert.equal((await request(path,{method:'DELETE'})).status,200);
 });
+
+test('version cleanup preserves legacy numbering, source files, sibling renders and busy jobs', async t=>{
+  const {request,dataDir}=await appFixture(t);
+  const {data:project}=await request('/api/projects',{method:'POST',data:{name:'Versions'}});
+  const dir=join(dataDir,project.id);
+  const ids=[randomUUID(),randomUUID(),randomUUID()];
+  project.jobs=ids.map((id,index)=>({id,status:index===2?'queued':'completed'}));
+  await writeFile(join(dir,'project.json'),JSON.stringify(project));
+  await writeFile(join(dir,'media','original'),'source');
+  for (const id of ids){
+    await mkdir(join(dir,'jobs',id),{recursive:true});
+    await writeFile(join(dir,'jobs',id,'draft.mp4'),'render');
+  }
+  const route=id=>'/api/projects/'+project.id+'/jobs/'+id;
+  assert.equal((await request(route(ids[2]),{method:'DELETE'})).status,400);
+  assert.equal((await request(route(ids[1]),{method:'PATCH',data:{name:'  '}})).status,400);
+  assert.equal((await request(route(ids[1]),{method:'PATCH',data:{name:' Reel '}})).status,200);
+  const result=await request(route(ids[0]),{method:'DELETE'});
+  assert.deepEqual(result.data.jobs.map(j=>j.version),[2,3]);
+  assert.equal(result.data.jobs[0].name,'Reel');
+  assert.equal(result.data.nextVersion,4);
+  assert.deepEqual((await readdir(join(dir,'jobs'))).sort(),ids.slice(1).sort());
+  assert.equal(await readFile(join(dir,'media','original'),'utf8'),'source');
+});
