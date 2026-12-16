@@ -1,6 +1,6 @@
 // Shared by the browser preview and the offline Canvas renderer.
 import { fonts } from './overlay-design.mjs';
-import { safeZone } from './series-draw.mjs';
+import { safeZone } from './text-layout.mjs';
 
 export const anchors = ['top-left','top','top-right','middle-left','center','middle-right','bottom-left','bottom','bottom-right'];
 const standard = { font:'barlow', size:66, color:'#ffffff', background:'#080808', opacity:85,
@@ -17,12 +17,14 @@ export const presets = {
   Cinematic: { ...standard, font:'dmserif', size:56, opacity:0, shadow:5, outline:2, words:8 }
 };
 export function newCaptions() {
-  return { enabled:false, cues:[], style:{...standard}, logo:{ id:'', position:'top-right', size:16, opacity:90 } };
+  return { enabled:false, overlayOffset:0, cues:[], style:{...standard}, logo:{ id:'', position:'top-right', size:16, opacity:90 } };
 }
 
 export function validateCaptions(track, assets) {
   const {style:s,logo:l,cues} = track ?? {};
   const num = (n,min,max) => Number.isInteger(n) && n>=min && n<=max;
+  if (track?.overlayOffset !== undefined && !num(track.overlayOffset,0,25))
+    throw new Error('Choose an overlay offset from 0 to 25 percent.');
   if (typeof track?.enabled !== 'boolean' || !s || typeof s.font!=='string' || !Object.hasOwn(fonts,s.font) ||
     !num(s.size,24,130) || !num(s.lines,1,3) || !num(s.words,1,12) || !num(s.padding,0,40) ||
     !num(s.outline,0,10) || !num(s.shadow,0,12) || !num(s.opacity,0,100) ||

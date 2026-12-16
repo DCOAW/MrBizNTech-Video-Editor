@@ -1,3 +1,4 @@
+import { overlayBox, textZones } from './text-layout.mjs';
 import { srt } from './interview.mjs';
 import { studioTrack, thumbnail } from './series-render.mjs';
 import { tmpdir } from 'node:os';
@@ -62,33 +63,31 @@ function motionExpressions(item, width, height) {
   return { x: offset(0, width), y: offset(1, height), alpha: `:alpha='(1-${into})*(1-${out})'` };
 }
 
-async function overlayFilters(item, { width, height }, dir, index, animate = false) {
-  const { appearance, lines } = item;
+export function overlayWidth({appearance,lines}) {
   // Printable ASCII advances are rounded up from the bundled TTF metrics,
   // in hundredths of an em. Reserve a full wide glyph for other characters.
   const widthInEms = line => [...line].reduce((sum, character) =>
     sum + (fontWidths[appearance.font][character.codePointAt(0) - 32] ?? 110) / 100, 0);
-  const longest = appearance.legacy ? 1.1 * Math.max(...lines.map(line => [...line].length))
+  return appearance.legacy ? 1.1 * Math.max(...lines.map(line => [...line].length))
     : Math.max(1, ...lines.map(widthInEms));
+}
+
+async function overlayFilters(item, { width, height }, dir, index, animate = false, zone) {
+  const { appearance, lines } = item;
+  const { fontSize, margin, pad, leading, top, min, max } = overlayBox(item,width,height,overlayWidth(item),zone);
   const headline = item.style === 'Headline';
-  const preferred = appearance.size === null
-    ? Math.round(Math.min(width * (headline ? 0.035 : 0.029), height * 0.068))
-    : Math.round(appearance.size * Math.min(width, height) / 1080);
-  const fontSize = Math.max(1, Math.min(preferred, Math.floor(width * 0.85 / longest)));
   if (appearance.legacy) {
     const file = `overlay-${index}.txt`;
     await writeFile(join(dir, file), lines.join('\n'));
-    return [`drawtext=textfile=${file}:expansion=none:font='${item.font.replaceAll(':', '\\:')}':fontsize=${fontSize}:line_spacing=${Math.round(fontSize * 0.22)}:fontcolor=${headline ? '0xcbf582' : 'white'}:box=1:boxcolor=0x101713@0.90:boxborderw=${Math.ceil(fontSize / 2)}:x=(w-tw)/2:y=h*0.13`];
+    return [`drawtext=textfile=${file}:expansion=none:font='${item.font.replaceAll(':', '\\:')}':fontsize=${fontSize}:line_spacing=${Math.round(fontSize * 0.22)}:fontcolor=${headline ? '0xcbf582' : 'white'}:box=1:boxcolor=0x101713@0.90:boxborderw=${Math.ceil(fontSize / 2)}:x=(w-tw)/2:y=${zone ? top : 'h*0.13'}`];
   }
 
   const font = fonts[appearance.font].file;
   // Relative, controlled names also work when the project path contains filter punctuation.
   await copyFile(fileURLToPath(new URL('../fonts/' + font, import.meta.url)), join(dir, font));
   const fitted = Boolean(appearance.padding);
-  const pad = appearance.padding === 'none' ? 0 : Math.ceil(fontSize * (fitted ? 0.10 : 0.45));
-  const margin = Math.ceil(width * 0.05);
   const motion = animate && appearance.motion ? motionExpressions(item, width, height) : { x: '', y: '', alpha: '' };
-  const top = Math.round(height * 0.13), leading = Math.ceil(fontSize * 1.28);
+  const shift = zone && motion.y ? `+clip(0${motion.y},${min-top},${max-top})` : motion.y;
   const fill = appearance.fill;
   const filters = [];
   if (fill && !fitted) {
@@ -103,7 +102,7 @@ async function overlayFilters(item, { width, height }, dir, index, animate = fal
     const baseline = top + fontSize + row * leading;
     const outline = fill ? '' : `:borderw=${Math.max(1, Math.round(fontSize / 24))}:bordercolor=black@0.8`;
     const box = fitted && fill ? `:box=1:boxcolor=${fill}:boxborderw=${pad}` : '';
-    filters.push(`drawtext=textfile=${file}:expansion=none:fontfile=${font}:fontsize=${fontSize}:fontcolor=${appearance.color}${outline}${box}${motion.alpha}:x='${x}${motion.x}':y='${baseline}-ascent${motion.y}'`);
+    filters.push(`drawtext=textfile=${file}:expansion=none:fontfile=${font}:fontsize=${fontSize}:fontcolor=${appearance.color}${outline}${box}${motion.alpha}:x='${x}${motion.x}':y='${baseline}-ascent${shift}'`);
   }
   return filters;
 }
@@ -270,8 +269,9 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
   if (plan.overlays?.length) {
     const filters = await run('ffmpeg', ['-hide_banner', '-filters'], { signal });
     if (!/\bdrawtext\b/.test(filters)) throw new Error('Text overlays need FFmpeg with drawtext. On Mac install ffmpeg-full and put its bin folder first on PATH.');
+    const zones = textZones(plan.width, plan.height, plan.settings.aspect, plan.captionTrack, studio, plan.overlays);
     for (const [i, item] of plan.overlays.entries()) {
-      const itemFilters = await overlayFilters(item, plan, dir, i, true);
+      const itemFilters = await overlayFilters(item, plan, dir, i, true, zones.get(item));
       const window = `:enable='gte(t,${sec(item.start)})*lt(t,${sec(item.end)})'`;
       videoFilters.push(...itemFilters.map(filter => filter + window));
     }

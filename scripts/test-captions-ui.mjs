@@ -35,6 +35,10 @@ try {
   await click('Create project');
   await page.locator('#video-files').setInputFiles(join(scratch,'guest.mp4'));
   await page.locator('.clip').waitFor();
+  await page.locator('.step[data-step="2"]').click();
+  await click('Add text overlay');
+  await page.getByLabel('Overlay 1 text').fill('WELCOME');
+  await click('Headline template');
   await page.locator('.step[data-step="3"]').click();
   await page.locator('#sub-file').setInputFiles({name:'interview.srt',mimeType:'text/plain',
     buffer:Buffer.from('1\n00:00:00,200 --> 00:00:02,000\nNew worlds.\n\n2\n00:00:02,500 --> 00:00:05,000\nReal possibilities.')});
@@ -43,18 +47,39 @@ try {
   const control=key=>page.locator('[data-control="'+key+'"]');
   await control('font').selectOption('archivo');
   await control('position').selectOption('center');
+  assert.ok(await control('overlayOffset').isHidden());
+  await control('position').selectOption('top');
+  await page.locator('#cap-seek').fill('1');
+  await page.waitForFunction(()=>document.querySelector('#cap-frame video').readyState>=2);
+  const titleRow=()=>page.locator('#cap-frame canvas').evaluate(canvas=>{
+    const ctx=canvas.getContext('2d');
+    // Left edge of the full-width Headline background, outside the caption safe zone.
+    const x=Math.round(canvas.width*.07);
+    const pixels=ctx.getImageData(x,0,1,canvas.height).data;
+    return Math.floor(pixels.findIndex((value,i)=>i%4===3 && value>128)/4);
+  });
+  const auto=await titleRow();
+  assert.ok(auto>200,'intro below top captions');
+  await control('overlayOffset').fill('8');
+  assert.ok(Math.abs((await titleRow())-auto-960*.08)<2,'preview applies extra spacing');
   await control('opacity').fill('90');
   await control('background').fill('#350066');
   await page.locator('#logo-file').setInputFiles({name:'mark.svg',mimeType:'image/svg+xml',
     buffer:Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="60" height="30"><rect width="60" height="30" fill="red" rx="6"/></svg>')});
   await page.waitForFunction(()=>document.querySelector('[data-control="logo.id"]').value);
-  await control('logo.position').selectOption('top-left');
+  await control('logo.position').selectOption('bottom-left');
   await page.locator('#cap-seek').fill('1');
   await page.waitForFunction(()=>document.querySelector('#cap-frame video').readyState>=2);
   await page.screenshot({path:join(evidence,'designer.png'),fullPage:true});
   await page.setViewportSize({width:390,height:844});
   await page.screenshot({path:join(evidence,'phone.png'),fullPage:true});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Mobile overflow');
+  if (!/\bdrawtext\b/.test(await run('ffmpeg',['-hide_banner','-filters']))) {
+    // Machines without drawtext can still render the styled track and logo.
+    await page.locator('.step[data-step="2"]').click();
+    await click('Remove overlay 1');
+    await page.locator('.step[data-step="3"]').click();
+  }
   await page.locator('[data-cap="render"]').click();
   await page.locator('.review-player video').waitFor({timeout:90000});
   const response=await page.request.get(await page.getByText('Caption file').getAttribute('href').then(path=>base+path));
@@ -62,7 +87,8 @@ try {
   await page.reload();
   await page.locator('.step[data-step="3"]').click();
   await page.waitForFunction(()=>document.querySelector('[data-control="logo.id"]').value);
-  assert.equal(await control('position').inputValue(),'center');
+  assert.equal(await control('position').inputValue(),'top');
+  assert.equal(await control('overlayOffset').inputValue(),'8');
   assert.equal(await control('font').inputValue(),'archivo');
   assert.equal(await control('background').inputValue(),'#350066');
   await page.locator('[data-cap="remove"]').first().click();

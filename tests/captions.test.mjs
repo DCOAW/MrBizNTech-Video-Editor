@@ -9,7 +9,9 @@ import { newCaptions, drawCaptions, presets, groupWords, regroup, validateCaptio
 import { newEpisode, newKit, parseCaptions } from '../editor/lib/series.mjs';
 import { prepare } from '../editor/lib/series-plan.mjs';
 import { speechWav, generateCaptions } from '../editor/lib/caption-audio.mjs';
-import { defaults } from '../editor/lib/plan.mjs';
+import { textZones, overlayBox, safeZone } from '../editor/lib/text-layout.mjs';
+import { drawStudio } from '../editor/lib/series-draw.mjs';
+import { defaults, planOverlay } from '../editor/lib/plan.mjs';
 import { run, renderProject } from '../editor/lib/media.mjs';
 
 function fixture() {
@@ -39,6 +41,9 @@ test('caption designer validates positions, timing, references and hard override
   assert.equal(plan.captionTrack.enabled,true);
   track.enabled=true;
   const reject=change=>assert.throws(()=>validateCaptions({...track,...change},store.assets));
+  for (const overlayOffset of [-1,26,1.2,'5',null]) reject({overlayOffset});
+  delete track.overlayOffset;
+  validateCaptions(track,store.assets);
   reject({logo:{...track.logo,id:'../outside'}});
   for(const patch of [{font:'constructor'},{background:'invalid'},{position:'unknown'},{opacity:121},{lines:4}])
     reject({style:{...track.style,...patch}});
@@ -155,4 +160,86 @@ test('a standalone logo stays visible across clip joins with subtitles disabled'
   assert.equal(result.status,0,result.stderr.toString());
   assert.ok(result.stdout.length>=59*12);
   for(let n=0;n<result.stdout.length;n+=12) assert.ok(result.stdout[n]>180,'logo on frame '+n/12);
+});
+
+test('reserve space only for simultaneous captions and keep tall titles inside all four frames',()=>{
+  const {p}=fixture(), track=p.captionTrack;
+  const intro=planOverlay({start:0,end:1,text:'ONE\nTWO\nTHREE',design:{template:'lift',size:160}});
+  const later={...intro,start:1.8,end:3};
+  for (const [aspect,w,h] of [['vertical',540,960],['landscape',960,540],['square',540,540],['portrait',544,680]]) {
+    const safe=safeZone(w,h,aspect);
+    for (const position of anchors) {
+      Object.assign(track.style,{position,lines:3,size:130,padding:40,outline:10,shadow:12});
+      const layout=()=>textZones(w,h,aspect,track,null,[intro,later]);
+      track.overlayOffset=0;
+      const auto=layout().get(intro);
+      track.overlayOffset=25;
+      const zones=layout(), free=zones.get(intro);
+      assert.ok(!zones.has(later),'touching endpoints do not overlap');
+      if (position.startsWith('top')) assert.ok(free.y>auto.y);
+      else assert.deepEqual(free,auto);
+      const box=overlayBox(intro,w,h,4,free);
+      assert.ok(box.min<=box.top && box.top<=box.max);
+      assert.ok(box.min-box.pad>=safe.y);
+      assert.ok(box.max+3*box.leading+box.pad<=safe.y+safe.h);
+    }
+  }
+  track.enabled=false;
+  assert.equal(textZones(540,960,'vertical',track,null,[intro]).size,0);
+});
+
+test('Street Interview and Series Studio titles avoid caption bands throughout the rise animation',()=>{
+  const {p,store}=fixture();
+  p.interview={assetId:'clip',enabled:true,words:[],kept:[],silences:[],threshold:1.2,
+    fillers:false,pauses:false,captions:false,title:'What inspires you?',cta:''};
+  p.captionTrack.style.position='top-right';
+  p.captionTrack.overlayOffset=6;
+  const {plan}=prepare(p,store);
+  const {studio,captionTrack}=plan;
+  const title=studio.scenes.find(s=>s.kind==='title');
+  const ctx=createCanvas(540,960).getContext('2d');
+  studio.brand.templates.title.motion='rise';
+  for (const kind of ['title','intro']) {
+    title.kind=kind;
+    studio.brand.templates[kind].position='top';
+    const zones=textZones(540,960,'vertical',captionTrack,studio);
+    const zone=zones.get(title);
+    assert.ok(zone.y>=960*.18+96*1.22);
+    for (const time of [.08,1,title.end-.08]) {
+      drawStudio(ctx,studio,'vertical',time,new Map(),false,zones);
+      const above=ctx.getImageData(0,0,540,Math.floor(zone.y)).data;
+      assert.ok(!above.some(Boolean),'no title pixels in caption area');
+      assert.ok(ctx.getImageData(0,Math.ceil(zone.y),540,Math.floor(zone.h)).data.some(Boolean));
+    }
+  }
+  const cue={kind:'captions',start:0,end:1,text:'Native',detail:''};
+  studio.scenes.push(cue);
+  studio.brand.templates.captions.anchors.vertical='top';
+  const native=textZones(540,960,'vertical',null,studio);
+  assert.ok(native.get(title).y>native.get(cue).y+native.get(cue).h);
+});
+
+test('render animated three-line overlay below top captions on entrance, hold and exit',{skip:!ff},async t=>{
+  if (!/\bdrawtext\b/.test(await run('ffmpeg',['-hide_banner','-filters']))) return t.skip('drawtext unavailable');
+  const projectDir=await workspace(t);
+  const {p,store}=fixture();
+  p.captionTrack.style.position='top';
+  p.captionTrack.overlayOffset=7;
+  p.captionTrack.logo.id='';
+  p.settings.overlays=[{start:.5,end:1.8,text:'WELCOME\nTO THE\nSHOW',
+    design:{template:'lift',background:'custom',tint:'#ff0000',enter:'top',exit:'top'}}];
+  const {plan,snapshot}=prepare(p,store);
+  await renderProject({project:snapshot,plan,projectDir,jobId:'spacing',onUpdate:()=>{}});
+  const result=spawnSync('ffmpeg',['-v','error','-i',join(projectDir,'jobs','spacing','draft.mp4'),
+    '-vf',"select='eq(n,20)+eq(n,30)+eq(n,49)'",'-fps_mode','vfr','-pix_fmt','rgb24','-f','rawvideo','pipe:1'],{maxBuffer:6000000});
+  assert.equal(result.status,0,result.stderr.toString());
+  for (let n=0;n<3;n++) {
+    let blue=-1,red=960;
+    for (let y=0;y<960;y++) for (let x=0;x<540;x++) {
+      const i=((n*960+y)*540+x)*3, r=result.stdout[i], b=result.stdout[i+2];
+      if (b>150 && r<60) blue=y;
+      if (r>85 && result.stdout[i+1]<45 && b<45) red=Math.min(red,y);
+    }
+    assert.ok(blue>115 && red<760 && red>blue+960*.07,'visible, separated panels at sample '+n+' blue='+blue+' red='+red);
+  }
 });
