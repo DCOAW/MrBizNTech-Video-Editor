@@ -1,0 +1,134 @@
+// Shared by the browser preview and the offline Canvas renderer.
+import { fonts } from './overlay-design.mjs';
+import { safeZone } from './series-draw.mjs';
+
+export const anchors = ['top-left','top','top-right','middle-left','center','middle-right','bottom-left','bottom','bottom-right'];
+const standard = { font:'barlow', size:66, color:'#ffffff', background:'#080808', opacity:85,
+  padding:12, outline:0, shadow:0, position:'bottom', align:'center', lines:2, words:5,
+  uppercase:false, highlight:false, accent:'#ff8500' };
+export const presets = {
+  'Street Interview': standard,
+  'Grateful Builder': { ...standard, uppercase:true, words:3, opacity:0, outline:5, highlight:true },
+  MrBizNTech: { ...standard, font:'archivo', words:3, size:58, highlight:true, accent:'#ed241f' },
+  'On Another World': { ...standard, font:'sans', size:54, background:'#122638', highlight:true },
+  'Civic Commons': { ...standard, font:'sans', size:48, background:'#162435', opacity:100, words:7, padding:18 },
+  Podcast: { ...standard, font:'sans', size:52, opacity:65, words:7 },
+  'Viral Pop': { ...standard, uppercase:true, font:'archivo', size:76, words:3, highlight:true, accent:'#f5c344', opacity:0, outline:6, shadow:5 },
+  Cinematic: { ...standard, font:'dmserif', size:56, opacity:0, shadow:5, outline:2, words:8 }
+};
+export function newCaptions() {
+  return { enabled:false, cues:[], style:{...standard}, logo:{ id:'', position:'top-right', size:16, opacity:90 } };
+}
+
+export function validateCaptions(track, assets) {
+  const {style:s,logo:l,cues} = track ?? {};
+  const num = (n,min,max) => Number.isInteger(n) && n>=min && n<=max;
+  if (typeof track?.enabled !== 'boolean' || !s || typeof s.font!=='string' || !Object.hasOwn(fonts,s.font) ||
+    !num(s.size,24,130) || !num(s.lines,1,3) || !num(s.words,1,12) || !num(s.padding,0,40) ||
+    !num(s.outline,0,10) || !num(s.shadow,0,12) || !num(s.opacity,0,100) ||
+    !anchors.includes(s.position) || !['left','center','right'].includes(s.align) ||
+    typeof s.uppercase!=='boolean' || typeof s.highlight!=='boolean' ||
+    ![s.color,s.background,s.accent].every(c=>typeof c==='string' && /^#[a-f0-9]{6}$/i.test(c)))
+    throw new Error('Check the caption style, colors and font.');
+  if (!l || !num(l.size,4,40) || !num(l.opacity,1,100) || !anchors.includes(l.position) ||
+      !(l.id==='' || assets.some(a=>a.type==='logos' && a.id===l.id)))
+    throw new Error('Choose an available brand logo and valid placement.');
+  if (!Array.isArray(cues) || cues.length>3000) throw new Error('Use up to 3,000 caption groups.');
+  for (const [index,c] of cues.entries()) {
+    if (!Number.isFinite(c?.start) || !Number.isFinite(c.end) || c.start < (cues[index-1]?.end ?? 0) ||
+        c.end-c.start < .033-1e-8 || c.end>7200 || typeof c.text!=='string' || !c.text.trim() || c.text.length>250 ||
+        (c.starts !== undefined && (!Array.isArray(c.starts) || c.starts.length!==tokens(c).length ||
+          !c.starts.every((v,i)=>Number.isFinite(v) && v>=(c.starts[i-1]??c.start) && v<c.end))))
+      throw new Error('Check caption '+(index+1)+'. Use nonempty text and ordered times without overlaps.');
+  }
+  return track;
+}
+
+const tokens = cue => cue.text.trim().split(/\s+/);
+export function starts(cue) {
+  const parts=tokens(cue);
+  return cue.starts ?? parts.map((_,i)=>cue.start+(cue.end-cue.start)*i/parts.length);
+}
+
+export function groupWords(words, limit, duration) {
+  const cues=[];
+  for (const w of words) {
+    const text = (w.word ?? w.text ?? '').trim();
+    const start = Math.max(0,w.start), end = Math.min(duration,w.end);
+    if (!text || !Number.isFinite(start) || !Number.isFinite(end) || end<=start) continue;
+    const prev=cues.at(-1);
+    const parts=text.split(/\s+/);
+    const times=parts.map((_,i)=>start+(end-start)*i/parts.length);
+    if (prev && prev.starts.length+parts.length<=limit && start-prev.end<.5 && end-prev.start<=3.2 &&
+        !/[.!?]$/.test(prev.text) && prev.text.length+text.length<90) {
+      prev.text+=' '+text; prev.end=end; prev.starts.push(...times);
+    } else cues.push({start,end,text,starts:times});
+  }
+  return cues;
+}
+
+export function regroup(cues, limit) {
+  return groupWords(cues.flatMap(c=>{
+    const timing=starts(c);
+    return tokens(c).map((text,n)=>({text,start:timing[n],end:timing[n+1]??c.end}));
+  }),limit,7200);
+}
+
+function place(zone,position,w,h) {
+  const x=position.endsWith('left')?0:position.endsWith('right')?1:.5;
+  const y=position.startsWith('top')?0:position.startsWith('bottom')?1:.5;
+  return [zone.x+(zone.w-w)*x,zone.y+(zone.h-h)*y];
+}
+
+export function drawCaptions(ctx,track,aspect,time,image) {
+  const {width,height}=ctx.canvas, zone=safeZone(width,height,aspect);
+  const {style:s,logo:l}=track;
+  const cue=track.enabled && track.cues.find(c=>time>=c.start && time<c.end);
+  const unit=Math.min(width,height)/1080;
+  if (cue) {
+    ctx.save();
+    const words=tokens(cue).map(w=>s.uppercase?w.toUpperCase():w);
+    const active=s.highlight ? starts(cue).findLastIndex(t=>t<=time) : -1;
+    const pad=s.padding*unit, max=zone.w-2*pad;
+    let rows, size=s.size*unit, gap;
+    do {
+      rows=[{parts:[],w:0}];
+      ctx.font=size+'px series-'+s.font;
+      gap=ctx.measureText(' ').width;
+      for (const [i,text] of words.entries()) {
+        const w=ctx.measureText(text).width;
+        let row=rows.at(-1);
+        if (row.parts.length && row.w+gap+w>max) {
+          row={parts:[],w:0}; rows.push(row);
+        }
+        row.w+=w+(row.parts.length?gap:0);
+        row.parts.push({text,i,w});
+      }
+      if (rows.length<=s.lines && rows.every(r=>r.w<=max) && rows.length*size*1.22+2*pad<=zone.h) break;
+      size*=.94;
+    } while(size>.1);
+    const w=Math.max(...rows.map(r=>r.w)), line=size*1.22;
+    const [x,y]=place(zone,s.position,w+pad*2,line*rows.length+pad*2);
+    ctx.fillStyle=s.background; ctx.globalAlpha=s.opacity/100;
+    ctx.fillRect(x,y,w+pad*2,line*rows.length+pad*2);
+    ctx.globalAlpha=1; ctx.textBaseline='middle'; ctx.lineJoin='round';
+    ctx.strokeStyle='#080808'; ctx.lineWidth=s.outline*2*unit;
+    ctx.shadowColor='#000'; ctx.shadowOffsetY=s.shadow*unit; ctx.shadowBlur=s.shadow*unit;
+    rows.forEach((row,n)=>{
+      let left=x+pad+(w-row.w)*({left:0,center:.5,right:1}[s.align]);
+      const mid=y+pad+(n+.5)*line;
+      for (const part of row.parts) {
+        ctx.fillStyle=part.i===active?s.accent:s.color;
+        if (s.outline) ctx.strokeText(part.text,left,mid);
+        ctx.fillText(part.text,left,mid); left+=part.w+gap;
+      }
+    });
+    ctx.restore();
+  }
+  if (l.id && image) {
+    const scale=Math.min(width*l.size/100/image.width,zone.h*.45/image.height);
+    const w=image.width*scale,h=image.height*scale;
+    const [x,y]=place(zone,l.position,w,h);
+    ctx.save(); ctx.globalAlpha=l.opacity/100; ctx.drawImage(image,x,y,w,h); ctx.restore();
+  }
+}

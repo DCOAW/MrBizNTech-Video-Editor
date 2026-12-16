@@ -1,3 +1,4 @@
+import { validateCaptions } from './captions.mjs';
 import { interviewEdit, validateInterview } from './interview.mjs';
 import { fonts } from './overlay-design.mjs';
 import { palette, positions, formats, styles, motions, easings, names, resolveBrand, compileScenes, newKit, newEpisode } from './series.mjs';
@@ -64,6 +65,30 @@ export function validateEpisode(e, store) {
 
 // Resolve a fresh copy at queue time. Later kit edits never change a queued job.
 export function prepare(p, store) {
+  const result = prepareTimeline(p, store);
+  if (!p.captionTrack) return result;
+  const track = validateCaptions(p.captionTrack,store.assets);
+  const { plan, snapshot } = result;
+  const styled = track.enabled && track.cues.length > 0;
+  if (!styled && !track.logo.id) return result;
+  if (styled) {
+    check(track.cues.at(-1).end <= plan.duration+.001, 'A caption ends after the edit. Check its timing in Captions.');
+    plan.captionsAssetId = null;
+    if (plan.studio) plan.studio.scenes = plan.studio.scenes.filter(s=>s.kind!=='captions');
+    if (plan.interview) plan.interview.captions = false;
+    plan.notes.push(track.cues.length+' styled captions replace other subtitle tracks.');
+  }
+  if (track.logo.id) {
+    const asset = store.assets.find(a=>a.id===track.logo.id);
+    if (!snapshot.assets.some(a=>a.id===asset.id)) snapshot.assets.push({...asset,shared:true,role:'logos',storageName:asset.id});
+    if (plan.studio) plan.studio.brand.watermark='off';
+    plan.notes.push('Persistent logo · '+asset.name+' · '+track.logo.position);
+  }
+  plan.captionTrack = structuredClone({...track,enabled:styled,cues:styled?track.cues:[]});
+  return result;
+}
+
+export function prepareTimeline(p, store) {
   const snapshot = structuredClone({ assets: p.assets, clips: p.clips, settings: p.settings });
   const quick = p.interview?.enabled ? validateInterview(p.interview,p.assets) : null;
   if (!p.episode && !quick) return { plan: buildPlan(snapshot), snapshot };

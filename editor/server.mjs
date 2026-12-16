@@ -11,7 +11,9 @@ import { spawn } from 'node:child_process';
 import { validateInterview } from './lib/interview.mjs';
 import { scanTake } from './lib/interview-scan.mjs';
 import { openStudio } from './lib/series-store.mjs';
-import { prepare, validateEpisode, check } from './lib/series-plan.mjs';
+import { generateCaptions } from './lib/caption-audio.mjs';
+import { validateCaptions } from './lib/captions.mjs';
+import { prepare, prepareTimeline, validateEpisode, check } from './lib/series-plan.mjs';
 import { checkCanvas, thumbnail } from './lib/series-render.mjs';
 import { audioIds, defaults, outputDimensions, planOverlay, sortSceneClips, validateSettings } from './lib/plan.mjs';
 import { fonts } from './lib/overlay-design.mjs';
@@ -254,7 +256,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         const [, id, action = ''] = route;
         if (!action && req.method === 'DELETE') { await deleteProject(id, res); return; }
         if (deleting.has(id)) { json(res, 409, { error: 'This project is being deleted.' }); return; }
-        if (req.method === 'POST' && (action === 'assets' || action === 'interview-scan')) {
+        if (req.method === 'POST' && (action === 'assets' || action === 'interview-scan' || action === 'auto-captions')) {
           mediaProject = id;
           mediaWork.set(id, (mediaWork.get(id) || 0) + 1);
         }
@@ -268,6 +270,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
                 if (!p.assets.some(a => a.id === cut.assetId && a.role === 'broll')) throw new Error('Choose an uploaded B-roll source.');
               }
             }
+            if (input.captionTrack !== undefined) p.captionTrack = validateCaptions(input.captionTrack, studio.data.assets);
             if (input.interview !== undefined) p.interview = validateInterview(input.interview,p.assets);
             if (input.episode !== undefined) {
               validateEpisode(input.episode, studio.data);
@@ -283,6 +286,24 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
               });
             }
           }); json(res, 200, publicProject(project)); return;
+        }
+        if (action === 'caption-timeline' && req.method === 'POST') {
+          const {plan} = prepareTimeline(await loadProject(id),studio.data);
+          const {duration,segments,broll,interview,studio:info} = plan;
+          json(res,200,{duration,segments,broll,interview,cues:info?.episode.cues ?? []}); return;
+        }
+        if (action === 'auto-captions' && req.method === 'POST') {
+          const {source,words} = await body(req);
+          check(['camera','voice'].includes(source) && Number.isInteger(words) && words>=1 && words<=12,'Choose an audio source and 1–12 words.');
+          const edit=prepareTimeline(await loadProject(id),studio.data);
+          check(!analysis,'Another transcription or scan is in progress.');
+          const controller=analysis=new AbortController();
+          res.once('close',()=>controller.abort());
+          try {
+            const cues=await generateCaptions(edit,location(id),source==='voice',words,controller.signal);
+            json(res,200,{cues});
+          } finally { analysis=null; }
+          return;
         }
         if (action === 'interview-scan' && req.method === 'POST') {
           const {assetId,transcribe} = await body(req);
@@ -381,13 +402,16 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
               check(job.plan.studio,'No thumbnail for this draft.');
               await serveFile(req,res,join(location(id),'jobs',job.id,'thumbnail.png'),'image/png','cover.png');
             }
-            else if (job.plan.captionsAssetId || job.plan.interview?.captions) await serveFile(req, res, join(location(id), 'jobs', job.id, 'captions.srt'), 'text/plain', 'captions.srt');
+            else if (job.plan.captionsAssetId || job.plan.interview?.captions || job.plan.captionTrack?.enabled) await serveFile(req, res, join(location(id), 'jobs', job.id, 'captions.srt'), 'text/plain', 'captions.srt');
             else json(res, 404, { error: 'No captions were supplied for this draft.' });
             return;
           }
         }
       }
       const staticFiles = {
+        '/captions.mjs':['../lib/captions.mjs','text/javascript'],
+        '/caption-editor.js':['caption-editor.js','text/javascript'],
+        '/logo.js':['logo.js','text/javascript'],
         '/interview.mjs': ['../lib/interview.mjs','text/javascript'], '/interview.js': ['interview.js','text/javascript'],
         '/studio': ['studio.html', 'text/html; charset=utf-8'], '/studio.css': ['studio.css', 'text/css'],
         '/studio.js': ['studio.js', 'text/javascript'], '/series.mjs': ['../lib/series.mjs', 'text/javascript'],

@@ -1,0 +1,269 @@
+import { newCaptions, presets, regroup, drawCaptions, anchors, validateCaptions } from './captions.mjs';
+import { parseCaptions } from './series.mjs';
+import { fonts } from './overlay-design.mjs';
+import { safeZone } from './series-draw.mjs';
+import { logoBytes } from './logo.js';
+
+const options=(list,value,esc)=>Object.entries(list).map(([key,name])=>
+  `<option value="${esc(key)}" ${key===value?'selected':''}>${esc(name)}</option>`).join('');
+const labels=Object.fromEntries(anchors.map(key=>[key,key.replace('-',' ')]));
+const faces=Object.fromEntries(Object.entries(fonts).map(([id,f])=>[id,f.label]));
+let fontLoad;
+function loadFonts() {
+  return fontLoad ??= Promise.all(Object.entries(fonts).map(async ([id,f])=>{
+    const face=new FontFace('series-'+id,'url(/fonts/'+f.file+')');
+    document.fonts.add(await face.load());
+  }));
+}
+
+export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,notify,esc,generate}) {
+  const track=p.captionTrack ??= newCaptions();
+  const root='/api/projects/'+p.id;
+  let timeline, logos=[], image, logoRequest=0, selected=0;
+  const $=selector=>screen.querySelector(selector);
+  const button=(key,label)=>`<button class="secondary" data-cap="${key}">${label}</button>`;
+  const select=(key,label,items,value)=>`<label class="field">${label}<select data-control="${key}">${options(items,value,esc)}</select></label>`;
+  const color=(key,label)=>`<label class="field">${label}<input type="color" value="${track.style[key]}" data-control="${key}"></label>`;
+  const range=(key,label,min,max,n)=>`<label class="field">${label}<output>${n}</output><input type="range" min="${min}" max="${max}" value="${n}" data-control="${key}"></label>`;
+  const check=(key,label,value)=>`<label class="check-label"><input type="checkbox" data-control="${key}" ${value?'checked':''}> ${label}</label>`;
+  screen.innerHTML=`<div class="section-heading"><div><h2>Captions & brand logo</h2>
+    <p class="description">Set timing after trimming your footage. Check the words against the finished edit.</p></div>
+    <span class="tag">STEP 04 / CAPTIONS</span></div>
+    <div class="cap-layout"><div class="cap-tools">
+      <section class="panel"><div class="eyebrow">01 / SPEECH</div>
+        <div class="cap-actions"><label class="field">Audio source<select id="speech-source"><option value="camera">Camera clips</option><option value="voice">Voiceover sequence</option></select></label>
+        <button class="primary" data-cap="auto">Generate captions</button></div>
+        <p class="field-hint">Uses local English Whisper. First use downloads the model. Music and B-roll audio are excluded.</p>
+        <div class="cap-actions">${button('file','Import SRT / VTT')}${button('add','＋ Add caption')}
+        ${p.settings.captionsAssetId?button('srt','Use Sound subtitles'):''}
+        ${p.episode || p.interview?.enabled ? button('existing','Use episode or interview text'):''}</div>
+        <input type="file" class="file-input" id="sub-file" accept=".srt,.vtt">
+        <p role="status" id="cap-status"></p>
+        <div id="cap-list"></div>
+      </section>
+      <section class="panel"><div class="eyebrow">02 / CAPTION STYLE</div><div id="cap-style"></div></section>
+      <section class="panel"><div class="eyebrow">03 / PERSISTENT BRAND LOGO</div>
+        <div id="cap-logo"></div>
+        <input type="file" class="file-input" id="logo-file" accept=".png,.svg">
+        <div class="cap-actions">${button('upload','Upload PNG or SVG')}</div>
+        <p class="field-hint">Saved in the shared brand library. A selected logo replaces the episode watermark for this project and stays visible throughout the video.</p>
+      </section>
+    </div>
+    <aside class="panel cap-preview"><div class="eyebrow">FRAME PREVIEW</div>
+      <div id="cap-frame"><video muted playsinline preload="auto"></video><canvas></canvas></div>
+      <label class="field">Timeline <output id="cap-clock"></output><input id="cap-seek" type="range" min="0" max="10" value="0" step="0.033333333"></label>
+      <label class="check-label"><input id="cap-guides" type="checkbox"> Safe zone</label>
+      <p class="field-hint" id="cap-hint">Scrub to check placement. Transitions and other graphics appear in the rendered draft.</p>
+      <button class="primary" data-cap="render">Generate draft ↗</button>
+    </aside></div>`;
+  const frame=$('#cap-frame'), canvas=$('canvas'), ctx=canvas.getContext('2d'), video=$('video'), seek=$('#cap-seek');
+  const [w,h]={vertical:[540,960],landscape:[960,540],portrait:[544,680],square:[540,540]}[p.settings.aspect];
+  canvas.width=w; canvas.height=h;
+  frame.classList.add(p.settings.aspect);
+  video.classList.toggle('cover',p.settings.framing==='cover');
+  function report(message,error=false) {
+    if (!screen.isConnected) return;
+    $('#cap-status').textContent=message; $('#cap-status').classList.toggle('error-text',error);
+  }
+  function styleFields() {
+    const s=track.style;
+    const match=Object.keys(presets).find(name=>Object.keys(s).every(k=>presets[name][k]===s[k]));
+    $('#cap-style').innerHTML=`
+      <div class="cap-actions">${check('enabled','Use styled captions',track.enabled)}
+      ${check('uppercase','Uppercase',s.uppercase)}${check('highlight','Highlight spoken word',s.highlight)}</div>
+      <p class="field-hint">An enabled track with text replaces other subtitles. Groups without word times use estimated highlights.</p>
+      <div class="cap-grid">
+        <label class="field">Template<select id="cap-preset"><option value="">Choose a look</option>${options(Object.fromEntries(Object.keys(presets).map(k=>[k,k])),match,esc)}</select></label>
+        ${select('font','Caption font',faces,s.font)}
+        ${select('position','Caption position',labels,s.position)}
+        ${select('align','Alignment',{left:'Left',center:'Center',right:'Right'},s.align)}
+        ${range('size','Font size',24,130,s.size)}${range('lines','Maximum lines',1,3,s.lines)}
+        ${color('color','Text color')}${color('accent','Highlight color')}
+        ${color('background','Background color')}${range('opacity','Background opacity %',0,100,s.opacity)}
+        ${range('padding','Background padding',0,40,s.padding)}${range('outline','Outline',0,10,s.outline)}
+        ${range('shadow','Shadow',0,12,s.shadow)}${range('words','Words per group',1,12,s.words)}
+      </div><div class="cap-actions">${button('group','Regroup words')}${button('save','Save style')}${button('load','Use saved style')}</div>
+      <p class="field-hint">Set opacity to zero for clear text backgrounds. Group size applies on generation or regrouping. Save style stores one custom look in this browser.</p>`;
+  }
+  function logoFields() {
+    const l=track.logo;
+    $('#cap-logo').innerHTML=`<div class="cap-grid">
+      ${select('logo.id','Brand logo',{'':'Use project default',...Object.fromEntries(logos.map(a=>[a.id,a.name]))},l.id)}
+      ${select('logo.position','Logo position',labels,l.position)}
+      ${range('logo.size','Logo width %',4,40,l.size)}${range('logo.opacity','Logo opacity %',1,100,l.opacity)}</div>`;
+  }
+  function list() {
+    $('#cap-list').innerHTML=`<div class="cap-actions"><strong>${track.cues.length} caption groups</strong>${track.cues.length?button('clear','Clear captions'):''}</div>
+      <p class="field-hint">Jump to a group by number. Times are in seconds. Move the preview slider to a gap before adding text.</p>
+      <div class="cap-rows">${track.cues.map((c,i)=>`<article data-row="${i}">
+      <div class="cap-actions">${button('jump','▷ '+(i+1))}
+      ${['start','end'].map(k=>`<label class="field">${k} (s)<input type="number" min="0" step=".01" data-cue="${k}" value="${Number(c[k].toFixed(3))}"></label>`).join('')}
+      <button class="icon-button" data-cap="remove" aria-label="Remove caption ${i+1}">×</button></div>
+      <textarea rows="2" data-cue="text" maxlength="250" aria-label="Caption ${i+1}">${esc(c.text)}</textarea></article>`).join('')}</div>`;
+  }
+  function paint() {
+    if (!screen.isConnected) return;
+    ctx.clearRect(0,0,w,h);
+    drawCaptions(ctx,track,p.settings.aspect,Number(seek.value),image);
+    if ($('#cap-guides').checked) {
+      const zone=safeZone(w,h,p.settings.aspect);
+      ctx.save(); ctx.strokeStyle='#cbf582';ctx.setLineDash([6,5]);ctx.strokeRect(zone.x,zone.y,zone.w,zone.h);ctx.restore();
+    }
+  }
+  async function loadLogo() {
+    const request=++logoRequest;
+    image=null;paint();
+    if (!track.logo.id) return;
+    const next=new Image(); next.src='/api/series/assets/'+track.logo.id;
+    await next.decode();
+    if (request===logoRequest) {image=next;paint();}
+  }
+  function preview(time) {
+    if (!screen.isConnected) return;
+    if (time!=null) seek.value=time;
+    const t=Number(seek.value);
+    $('#cap-clock').textContent=t.toFixed(2)+'s';
+    const cut=timeline?.broll.find(b=>t>=b.start && t<b.end);
+    const segment=timeline?.segments.findLast(s=>t>=s.timelineStart);
+    if (segment) {
+      let offset=t-segment.timelineStart;
+      for (const {a,b} of timeline.interview?.cuts??[]) if (offset>=a/30) offset+=(b-a)/30;
+      const src=root+'/assets/'+(cut??segment).assetId;
+      if (video.getAttribute('src')!==src) video.src=src;
+      video.currentTime=Math.max(0,cut ? cut.sourceStart+t-cut.start : segment.sourceStart+offset);
+    }
+    paint();
+  }
+  video.onerror=()=>{ if(screen.isConnected) $('#cap-hint').textContent='Camera preview unavailable for this codec. Check the generated draft.'; };
+  function replace(cues) {
+    if (!screen.isConnected) return;
+    if (!cues?.length) throw new Error('No caption text found.');
+    validateCaptions({...track,cues},logos);
+    track.cues=cues; track.enabled=true; selected=0;
+    list();styleFields();preview(cues[0].start+.02);changed();
+    report('Review the words and times before rendering.');
+  }
+  function confirmReplace() { return !track.cues.length || confirm('Replace the current caption groups?'); }
+  async function busy(work) {
+    setBusy(true);
+    try { await work(); } finally { setBusy(false); }
+  }
+  function fail(e) {report(e.message,true);notify(e.message,true);}
+  async function action(key,index) {
+    const cues=track.cues;
+    switch(key) {
+      case 'render': return generate();
+      case 'upload': return $('#logo-file').click();
+      case 'file': return $('#sub-file').click();
+      case 'jump': selected=index;preview(cues[index].start+.02);return;
+      case 'auto':
+        if (!confirmReplace()) return;
+        return busy(async()=>{
+          await saveNow();
+          report('Transcribing locally… This may take several minutes.');
+          const data=await api(root+'/auto-captions',{method:'POST',body:JSON.stringify({source:$('#speech-source').value,words:track.style.words})});
+          replace(data.cues);
+        });
+      case 'existing':
+        if (confirmReplace()) return busy(async()=>{
+          await saveNow();
+          replace((await api(root+'/caption-timeline',{method:'POST'})).cues);
+        });
+        return;
+      case 'srt':
+        if (confirmReplace()) {
+          const response=await fetch(root+'/assets/'+p.settings.captionsAssetId);
+          if (!response.ok) throw new Error('Could not read the selected SRT.');
+          replace(parseCaptions(await response.text()));
+        }
+        return;
+      case 'save':
+        localStorage.setItem('herk-caption-style',JSON.stringify(track.style));notify('Style saved in this browser.');return;
+      case 'load': {
+        const style=JSON.parse(localStorage.getItem('herk-caption-style'));
+        if (!style) throw new Error('Save a style first.');
+        validateCaptions({...newCaptions(),style},[]);
+        track.style=style;break;
+      }
+      case 'group':
+        if (confirmReplace()) replace(regroup(cues,track.style.words));
+        return;
+      case 'add': {
+        const t=Number(seek.value), hit=cues.find(c=>t>=c.start && t<c.end);
+        const start=hit?.end??t;
+        const end=Math.min(start+2,cues.find(c=>c.start>=start)?.start??Infinity,timeline?.duration??7200);
+        if (end-start<.033) throw new Error('Move the timeline to a gap of at least one frame.');
+        const cue={start,end,text:'New caption'};
+        cues.push(cue);cues.sort((a,b)=>a.start-b.start);
+        selected=cues.indexOf(cue);track.enabled=true;list();styleFields();preview(start+.01);
+        const input=$('[data-row="'+selected+'"] textarea');input.focus();input.select();
+        changed();return;
+      }
+      case 'clear': if(!confirm('Clear all styled captions from this project?'))return; cues.length=0;break;
+      case 'remove': cues.splice(index,1);break;
+    }
+    list();styleFields();paint();changed();
+  }
+  screen.addEventListener('click',event=>{
+    const b=event.target.closest('[data-cap]');
+    if (!b) return;
+    event.stopPropagation();
+    action(b.dataset.cap,Number(b.closest('[data-row]')?.dataset.row)).catch(fail);
+  });
+  screen.addEventListener('input',event=>{
+    event.stopPropagation();
+    const el=event.target, {control,cue}=el.dataset;
+    if (el===seek || el.id==='cap-guides') {preview();return;}
+    if (cue) {
+      selected=Number(el.closest('[data-row]').dataset.row);
+      const c=track.cues[selected];
+      c[cue]=cue==='text'?el.value:Number(el.value);
+      if (cue!=='text' || c.starts?.length!==c.text.trim().split(/\s+/).length) delete c.starts;
+      if (Number(seek.value)<c.start || Number(seek.value)>=c.end) preview(c.start+.02);
+    } else if (control) {
+      const value=el.type==='checkbox'?el.checked:el.type==='range'?Number(el.value):el.value;
+      if (el.type==='range') el.previousElementSibling.textContent=value;
+      if (control.startsWith('logo.')) {
+        track.logo[control.slice(5)]=value;
+        if (control==='logo.id') loadLogo().catch(fail);
+      } else if (control==='enabled') track.enabled=value;
+      else {
+        track.style[control]=value;
+        $('#cap-preset').value='';
+      }
+    } else if (el.id==='cap-preset' && el.value) {
+      track.style={...presets[el.value]}; styleFields();
+    } else return;
+    changed();paint();
+  });
+  screen.addEventListener('change',event=>{
+    event.stopPropagation();
+    const el=event.target,file=el.files?.[0];
+    if (!file) return;
+    el.value='';
+    busy(async()=>{
+      if (el.id==='logo-file') {
+        const asset=await api('/api/series/assets?'+new URLSearchParams({type:'logos',name:file.name}),
+          {method:'POST',headers:{'Content-Type':'image/png'},body:await logoBytes(file)});
+        logos.push(asset);track.logo.id=asset.id;
+        logoFields();changed();await loadLogo();
+      } else if (confirmReplace()) {
+        if (file.size>2000000) throw new Error('Use a subtitle file under 2 MB.');
+        replace(parseCaptions(await file.text()));
+      }
+    }).catch(fail);
+  });
+  list();styleFields();logoFields();preview();
+  loadFonts().then(paint).catch(fail);
+  loadLogo().catch(fail);
+  api('/api/series').then(data=>{
+    if(!screen.isConnected) return;
+    logos=[...new Map([...data.assets.filter(a=>a.type==='logos'),...logos].map(a=>[a.id,a])).values()];
+    logoFields();
+  }).catch(fail);
+  if(p.clips.length) saveNow().then(()=>api(root+'/caption-timeline',{method:'POST'})).then(result=>{
+    if(!screen.isConnected)return;
+    timeline=result;seek.max=Math.max(0,result.duration-.001);
+    preview(track.cues[0]?.start+.02 || 0);
+  }).catch(e=>report(e.message,true));
+}

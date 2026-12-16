@@ -83,7 +83,7 @@ export function interpretDirections(settings) {
   else if (styles.length > 1) notes.push('Multiple transition styles mentioned. The selected transition control will be used for every join.');
   if (/\bmute (?:the )?(?:original|clip|source) audio\b/.test(text)) { s.originalVolume = 0; applied.push('Original clip audio muted'); }
   if (/\b(?:lower|quieter) music\b/.test(text)) { s.musicVolume = Math.min(s.musicVolume, 0.1); applied.push('Music lowered to at most 10%'); }
-  if (text.trim()) notes.push('Only the supported transition and audio phrases above affect this draft. Other creative directions remain notes; scene understanding, automatic captions and beat detection are not included.');
+  if (text.trim()) notes.push('Only the supported transition and audio phrases above affect this draft. Other creative directions remain notes; use the Captions tab to transcribe your edit. Scene understanding and beat detection are not included.');
   return { settings: s, applied, notes };
 }
 

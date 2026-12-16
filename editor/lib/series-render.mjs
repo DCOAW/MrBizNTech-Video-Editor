@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { writeFile, readFile } from 'node:fs/promises';
 import { fonts } from './overlay-design.mjs';
 import { drawStudio } from './series-draw.mjs';
+import { drawCaptions, starts } from './captions.mjs';
 import { styles } from './series.mjs';
 
 let engine;
@@ -70,9 +71,15 @@ export async function studioTrack(plan, dir, source, signal, onUpdate) {
   const { studio, width, height, duration, settings } = plan;
   const { createCanvas } = await canvasEngine();
   const canvas = createCanvas(width, height), ctx = canvas.getContext('2d');
-  const images = await artwork(studio, source);
+  const images = studio ? await artwork(studio, source) : new Map();
+  const track = plan.captionTrack;
+  const logo = track?.logo.id && await (await canvasEngine()).loadImage(await readFile(source(track.logo.id)));
   const frames = new Set([0]), last = Math.round(duration*30);
-  for (const scene of studio.scenes) {
+  for (const cue of track?.cues ?? []) {
+    const times = track.style.highlight ? starts(cue) : [];
+    for (const time of [cue.start,...times,cue.end]) frames.add(Math.ceil(time*30-1e-7));
+  }
+  for (const scene of studio?.scenes ?? []) {
     const t = studio.brand.templates[scene.kind];
     const ramp = t.motion === 'still' ? 0 : Math.ceil(Math.min(t.speed, (scene.end-scene.start)/3)*30);
     const start = Math.ceil(scene.start*30-1e-7), end = Math.ceil(scene.end*30-1e-7);
@@ -85,7 +92,9 @@ export async function studioTrack(plan, dir, source, signal, onUpdate) {
   for (const [i, n] of ticks.entries()) {
     signal?.throwIfAborted();
     if (i % 20 === 0) onUpdate({ stage: 'Drawing brand layers', progress: 0.78 + 0.05*i/ticks.length });
-    drawStudio(ctx, studio, settings.aspect, n/30+1e-8, images);
+    if (studio) drawStudio(ctx, studio, settings.aspect, n/30+1e-8, images);
+    else ctx.clearRect(0,0,width,height);
+    if (track) drawCaptions(ctx,track,settings.aspect,n/30+1e-8,logo);
     const file = 'layer-'+n+'.png';
     await writeFile(join(dir, file), await canvas.encode('png'));
     manifest.push('file '+file, 'option framerate 30', 'duration '+(((ticks[i+1] ?? last)-n)/30).toFixed(8));
