@@ -236,7 +236,7 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     }
   }
   const layerDir = join(dir, 'layers');
-  if (studio) {
+  if (studio || plan.captionTrack) {
     await mkdir(layerDir, { recursive:true });
     try {
       await studioTrack(plan, layerDir, source, signal, onUpdate);
@@ -244,7 +244,8 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
         await run('ffmpeg',[...ff,'-i',assembled,'-frames:v','1','-threads','1',join(dir,'cover.png')],{signal});
         if (plan.interview.captions) await writeFile(join(dir,'captions.srt'),srt(studio.episode.cues));
       }
-      await writeFile(join(dir, 'thumbnail.png'), await thumbnail(studio, settings.aspect, plan.width, plan.height, source,
+      if (plan.captionTrack?.enabled) await writeFile(join(dir,'captions.srt'),srt(plan.captionTrack.cues));
+      if (studio) await writeFile(join(dir, 'thumbnail.png'), await thumbnail(studio, settings.aspect, plan.width, plan.height, source,
         plan.interview ? await readFile(join(dir,'cover.png')) : null));
     } catch (error) {
       await rm(layerDir, { recursive:true, force:true });
@@ -288,7 +289,7 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     await run('ffmpeg', args, { cwd: dir, signal, timeout: 7200_000,
       onProgress: seconds => onUpdate({ progress: Math.min(0.96, 0.83 + 0.13 * seconds / plan.duration), stage: 'Encoding MP4' }) });
   } finally {
-    if (studio) await rm(layerDir, { recursive:true, force:true });
+    if (studio || plan.captionTrack) await rm(layerDir, { recursive:true, force:true });
   }
   const output = await probe(join(dir, 'draft.mp4'));
   if (!output.hasVideo || !output.hasAudio || Math.abs(output.duration - plan.duration) > Math.max(0.2, count / 30 + 0.05)) throw new Error('Output duration or streams did not match the edit plan. Review the source files and try again.');

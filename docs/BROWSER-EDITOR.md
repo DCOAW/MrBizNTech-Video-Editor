@@ -70,13 +70,14 @@ outputs before deleting a codespace; private media is deliberately not in Git.
 4. **Edit:** choose an assembly mode, output frame, framing, transition and quality.
    Draft outputs are 540×960 / 960×540 / 540×540 / 544×680. Full HD outputs are
    1080×1920 / 1920×1080 / 1080×1080 / 1080×1350, all at 30fps.
-5. **Preview edit plan:** check the planned length, tracks, applied notes and
+5. **Captions:** Generate, import or add caption groups. Style the text and optionally add a persistent brand logo.
+6. **Preview edit plan:** check the planned length, tracks, applied notes and
    warnings before rendering. Transition overlap shortens a joined sequence.
-6. **Generate draft:** watch actual render stages and progress. One worker runs
+7. **Generate draft:** watch actual render stages and progress. One worker runs
    jobs in order. You can cancel a queued/running draft.
-7. **Review:** play and scrub the encoded MP4, then download it. Check speech,
+8. **Review:** play and scrub the encoded MP4, then download it. Check speech,
    joins, frame boundaries and captions before sharing.
-8. **Revise:** add or replace music/narration or change settings and generate a new
+9. **Revise:** add or replace music/narration or change settings and generate a new
    draft. Each version snapshots its inputs/settings. Existing versions remain
    unchanged. A running job uses the snapshot from when it started.
 
@@ -107,6 +108,76 @@ version. Their timestamps must already match the final edit. The standard sequen
 not retime SRT from raw clips, match scenes to narration,
 detect music beats, track faces, generate voiceover, or publish to social accounts.
 Use the existing agent-guided tools for creative work outside this assembly flow.
+
+## Captions and persistent brand logo
+
+Open **Captions** after ordering, trimming and setting transitions. This tab
+works in regular projects, Street Interview and Series Studio episodes.
+The settings are saved per project. Recheck times after moving clips,
+changing voice start, or making new interview cuts. Regenerate or adjust
+the caption times to match the new edit.
+
+### Add speech or write your own captions
+
+- **Generate captions** uses the optional local English Whisper installation
+  described [below](#optional-local-transcription-on-mac). Choose **Camera clips**
+  to transcribe the sequence with trims, overlap and interview cuts applied.
+  Silent clips keep their place in the timeline. Choose **Voiceover sequence**
+  to transcribe the selected narration tracks in order, including their start
+  delay. Each choice isolates one source, regardless of the final volume mix.
+  Music, sound effects and B-roll audio are excluded. The editor creates a
+  temporary mono WAV on the host and removes it after transcription.
+- **Import SRT / VTT** imports finished-timeline subtitles. **Use Sound
+  subtitles** copies the selected SRT. **Use episode or interview text**
+  copies the current Studio cues or retimed interview words into independent
+  caption groups. Check the text and times after copying. These options and
+  manual captions work without Whisper.
+- **Add caption** creates a group at the current slider position, or after
+  the current group if there's room. Select a numbered button to jump to
+  a group. Edit text and start/end times in seconds, or use **×** to remove
+  a group. Use up to 3,000 ordered groups with no overlaps, 250 characters
+  per group, and timings inside the video. Short phrases are easier to read.
+
+### Format and preview
+
+Choose one of eight templates or adjust font, size, text and highlight
+colors, uppercase, padding, background color and opacity, outline, shadow,
+alignment and one of nine safe-zone positions. Set background opacity to 0%
+for transparent captions. Type scales with output resolution and shrinks
+to fit the selected line count. **Words per group** applies to generation
+or **Regroup words**. Regrouping can change timing and line breaks.
+
+**Highlight spoken word** follows word starts from Whisper. Imported subtitles
+and manually entered groups divide time evenly between words. Correcting
+spelling preserves word starts. Changing the word count or cue timing
+switches that group to estimated highlights. **Save style** keeps one
+custom style in this browser for reuse with **Use saved style**.
+
+Scrub the frame preview to check the design against camera footage and
+B-roll. Enable **Safe zone** to see the guides. For full motion, transitions,
+audio and other graphics, use **Generate draft**. A browser that cannot
+decode the source video may still display the text and logo.
+
+### Add a watermark
+
+Select a brand logo from the shared library or upload a transparent PNG or
+self-contained SVG (up to 16 MB). SVG is converted to PNG in your browser.
+Choose placement, width and opacity. The logo stays on screen from the
+first frame through the last, including gaps between captions. Captions
+can be off. Choose a different position from your captions and titles.
+**Use project default** clears this override and restores any episode
+watermark. Shared logos remain in the library after project deletion.
+
+**Use styled captions** with at least one group replaces the existing Sound,
+Street Interview or episode subtitle layer for the render. Disable the
+override to return to those settings. The new logo overrides only the
+persistent watermark. In **Review**, download the rendered MP4 or the
+plain timed SRT. Visual styling is burned into the MP4.
+
+Run `npm run test:captions-ui` with development dependencies and Chromium
+to check import, styling, logo upload, preview, render and reload. The
+automated audio tests use FFmpeg and a simulated Whisper command to avoid
+downloading a model during testing.
 
 ## Street interview
 
