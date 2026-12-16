@@ -294,7 +294,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
           const graphics = info && {brand:info.brand, scenes:info.scenes, episode:{
             style:info.episode.style, keywords:info.episode.keywords, partnerLogos:info.episode.partnerLogos
           }};
-          json(res,200,{duration,segments,broll,interview,overlays,graphics,cues:info?.episode.cues ?? []}); return;
+          json(res,200,{duration,segments,broll,transitionSeconds:plan.transitionSeconds,interview,overlays,graphics,cues:info?.episode.cues ?? []}); return;
         }
         if (action === 'auto-captions' && req.method === 'POST') {
           const {source,words} = await body(req);
@@ -413,6 +413,8 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         }
       }
       const staticFiles = {
+        '/zoom.mjs':['../lib/zoom.mjs','text/javascript'],
+        '/zoom-editor.js':['zoom-editor.js','text/javascript'],
         '/captions.mjs':['../lib/captions.mjs','text/javascript'],
         '/caption-editor.js':['caption-editor.js','text/javascript'],
         '/logo.js':['logo.js','text/javascript'],
@@ -451,7 +453,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   if (process.argv.includes('--check')) {
     const tools = await checkTools();
     const filters = tools.ffmpeg.ok ? await run('ffmpeg', ['-hide_banner', '-filters']) : '';
-    const features = Object.fromEntries(['drawtext','subtitles','overlay','loudnorm','sidechaincompress','xfade','aeval']
+    const features = Object.fromEntries(['perspective','drawtext','subtitles','overlay','loudnorm','sidechaincompress','xfade','aeval']
       .map(name => [name, filters.split('\n').some(line => line.trim().split(/\s+/)[1] === name)]));
     const series = await checkCanvas();
     console.log(JSON.stringify({ ...tools, features, series }, null, 2));

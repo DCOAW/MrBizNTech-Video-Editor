@@ -128,7 +128,7 @@ textarea[data-overlay="text"] { min-height: 0; }
 .cap-rows .secondary,.cap-rows input { padding:6px; }
 .cap-rows textarea { width:100%; min-height:0; font-size:14px; }
 .cap-preview { position:sticky; top:12px; }
-#cap-frame { position:relative; background:#000; margin:14px auto; width:100%; }
+#cap-frame { overflow:hidden; position:relative; background:#000; margin:14px auto; width:100%; }
 #cap-frame.vertical { aspect-ratio:9/16; max-width:30vh; }
 #cap-frame.landscape { aspect-ratio:16/9; }
 #cap-frame.portrait { aspect-ratio:4/5; max-width:42vh; }
@@ -146,3 +146,11 @@ textarea[data-overlay="text"] { min-height: 0; }
   .cap-rows .cap-actions { gap:4px; }
   .cap-rows input { padding-inline:3px; }
 }
+
+#zoom-panel .zoom-keywords { margin-top:14px; }
+.zoom-list { max-height:390px; overflow:auto; }
+.zoom-list article { padding:12px 4px; border-top:1px solid var(--border); }
+.zoom-list .check-label { align-items:flex-start; overflow-wrap:anywhere; line-height:1.5; }
+.zoom-list .cap-actions { justify-content:space-between; }
+.zoom-list .cap-actions span { color:var(--accent); font-size:12px; }
+#zoom-status { color:var(--accent); }

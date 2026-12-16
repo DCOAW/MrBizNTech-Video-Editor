@@ -62,6 +62,22 @@ try {
   assert.ok(auto>200,'intro below top captions');
   await control('overlayOffset').fill('8');
   assert.ok(Math.abs((await titleRow())-auto-960*.08)<2,'preview applies extra spacing');
+  await page.locator('[data-zoom="keywords"]').fill('possibilities');
+  await click('Find best moments');
+  const pick=page.locator('[data-pick]');
+  assert.equal(await pick.count(),1);
+  assert.match(await pick.innerText(),/Real possibilities/);
+  await pick.locator('input').uncheck();
+  await click('Apply selected');
+  assert.equal(await page.locator('[data-move]').count(),0);
+  await pick.locator('input').check();
+  await pick.locator('button').click();
+  assert.match(await page.locator('#cap-clock').innerText(),/110%/);
+  await click('Apply selected');
+  const move=page.locator('[data-move]');
+  await move.locator('[data-zoom="peak"]').fill('116');
+  await move.locator('[data-zoom="peak"]').blur();
+  await page.waitForFunction(()=>document.querySelector('#cap-frame video').style.transform==='scale(1.16)');
   await control('opacity').fill('90');
   await control('background').fill('#350066');
   await page.locator('#logo-file').setInputFiles({name:'mark.svg',mimeType:'image/svg+xml',
@@ -91,6 +107,11 @@ try {
   assert.equal(await control('overlayOffset').inputValue(),'8');
   assert.equal(await control('font').inputValue(),'archivo');
   assert.equal(await control('background').inputValue(),'#350066');
+  assert.equal(await move.locator('[data-zoom="peak"]').inputValue(),'116');
+  await click('Remove zoom');
+  assert.equal(await move.count(),0);
+  await page.locator('[data-cap="zoom"]').first().click();
+  assert.equal(await move.locator('[data-zoom="start"]').inputValue(),'0');
   await page.locator('[data-cap="remove"]').first().click();
   assert.equal(await page.locator('[data-cue="text"]').count(),1);
   assert.deepEqual(errors,[]);

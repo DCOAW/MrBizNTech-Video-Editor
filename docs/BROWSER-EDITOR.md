@@ -146,6 +146,58 @@ the caption times to match the new edit.
   a group. Use up to 3,000 ordered groups with no overlaps, 250 characters
   per group, and timings inside the video. Short phrases are easier to read.
 
+### Transcript zooms
+
+1. Finish trims, cutaways and transitions. Open **Captions** and generate a
+   transcript, import SRT or WebVTT, or add timed lines. **Use Sound subtitles**
+   copies an existing Sound SRT. If there are no caption groups, Camera motion
+   can use timed Street Interview or Series Studio speech directly.
+2. Under **Camera motion**, choose a preset and focus point. Try **Upper center**
+   for one speaker or **Upper left** or **Upper right** for an off-center guest.
+   The focus point stays fixed. Check the framing when a guest moves.
+3. Optionally add priority phrases separated by commas, such as
+   `ResetXR, new worlds, real possibilities`. Select **Find best moments**.
+   Each suggestion shows its transcript excerpt and the reasons it was chosen.
+4. Select **Peak** and scrub the timeline to inspect the push-in and pullback.
+   Uncheck moments to skip, then select **Apply selected**. **Dismiss** discards
+   suggestions. Existing applied moves stay in place when you search again.
+5. For manual placement, choose **Zoom this line** below a caption or position
+   the timeline and choose **Zoom at playhead**. Adjust start, end, peak and
+   focus per move. Use **Remove zoom** or **Clear zooms** to undo placement.
+6. Generate a draft to check playback with audio. Turning off **Use styled
+   captions** keeps the applied zooms and restores any underlying subtitle layer.
+
+| Preset | Peak scale | Minimum spacing | Target duration |
+| --- | --- | --- | --- |
+| Natural | 108% | 12 s | 5 s |
+| Viral Social | 115% | 5 s | 1.8 s |
+| Founder Authority | 110% | 9 s | 4 s |
+| Cinematic Storytelling | 112% | 14 s | 7 s |
+| Street Interview | 113% | 7 s | 3 s |
+
+**How suggestions work**
+
+The editor scores timed speech locally. Priority phrases carry the most weight.
+Other signals include numbers, questions, English emphasis words, the opening
+and pauses. Word timestamps help place the peak. Without them, the editor
+estimates timing within each group. The highest-scoring eligible moments get
+first choice, then results appear in timeline order. Use the suggestions as editorial guidance.
+No transcript is sent to a remote service.
+
+**Timing and limits**
+
+Peak scale ranges from 101% to 130%. Automatic spacing ranges from 3 to 60
+seconds between starts. Manual moves can be closer. Each zoom eases in, holds
+for 20% of its time and returns to 100%. Moves shorten near clip boundaries.
+Up to 24 non-overlapping moves of at least 0.5 seconds each can be applied.
+They cannot cross clip boundaries, transitions or B-roll. Applied times stay
+fixed when you edit the transcript. Recheck them after changing the cut.
+
+Zooms enlarge the framed camera image, including any letterboxing. Use **Cover**
+when appropriate. B-roll, captions, titles and logos stay at their original
+scale. Run `./Start-Editor.command --check` to check FFmpeg's `perspective`
+filter. Projects without applied zooms do not require it.
+
 ### Format and preview
 
 Choose one of eight templates or adjust font, size, text and highlight

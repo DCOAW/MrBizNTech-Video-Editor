@@ -9,7 +9,7 @@
     "editor": "node editor/server.mjs",
     "dev": "node --watch editor/server.mjs",
     "editor:check": "node editor/server.mjs --check",
-    "test:editor": "node --test tests/editor.test.mjs tests/editor-media.test.mjs tests/series.test.mjs tests/interview.test.mjs tests/captions.test.mjs",
+    "test:editor": "node --test tests/editor.test.mjs tests/editor-media.test.mjs tests/series.test.mjs tests/interview.test.mjs tests/captions.test.mjs tests/zoom.test.mjs",
     "test:editor-ui": "node scripts/test-editor-ui.mjs",
     "test:studio-ui": "node scripts/test-studio-ui.mjs",
     "test:interview-ui": "node scripts/test-interview-ui.mjs",

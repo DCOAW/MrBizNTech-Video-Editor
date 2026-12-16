@@ -31,6 +31,10 @@ of Possibilities** or create another campaign. Save shared brand kits, preview
 nine motion templates, import editable SRT or WebVTT speech segments, match
 B-roll to keywords, and queue episodes for export in four aspect ratios.
 
+For a talking-head edit, open **Captions → Camera motion → Find best moments**.
+Review [transcript zooms](docs/BROWSER-EDITOR.md#transcript-zooms), prioritize
+your own phrases, or add a zoom to a single line. Only applied moves render.
+
 Open **[Captions](docs/BROWSER-EDITOR.md#captions-and-persistent-brand-logo)**
 to transcribe camera clips or voiceovers with optional local Whisper, import
 SRT or WebVTT, edit text and timing, preview eight styles or pin a transparent

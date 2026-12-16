@@ -1,10 +1,11 @@
+import { validateZoom } from './zoom.mjs';
 import { fonts, validateDesign, resolveOverlayDesign } from './overlay-design.mjs';
 
 export const defaults = Object.freeze({
   aspect: 'vertical', quality: 'draft', framing: 'contain', mode: 'join', targetSeconds: 60,
   transition: 'cut', transitionSeconds: 0.4, originalVolume: 1, voiceVolume: 1,
   musicVolume: 0.15, voiceStart: 0, duckMusic: true, musicFade: 1.5,
-  broll: null, brollFirst: 0, brollEvery: 0,
+  zoom: null, broll: null, brollFirst: 0, brollEvery: 0,
   voiceAssetId: null, musicAssetId: null, voiceSequence: null, musicSequence: null, captionsAssetId: null, instructions: '', overlays: null,
 });
 
@@ -40,6 +41,7 @@ export function validateSettings(input = {}) {
   }
   number(s.brollFirst, 'First B-roll start', 0, 7200);
   if (s.brollEvery !== 0) number(s.brollEvery, 'B-roll interval', 0.1, 7200);
+  s.zoom = validateZoom(s.zoom);
   const cuts = s.broll ?? [];
   if (!Array.isArray(cuts) || cuts.length > 40) throw new Error('Add up to 40 B-roll placements.');
   s.broll = cuts.map((cut, i) => {
