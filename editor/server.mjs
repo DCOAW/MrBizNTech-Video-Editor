@@ -15,7 +15,7 @@ import { generateCaptions } from './lib/caption-audio.mjs';
 import { validateCaptions } from './lib/captions.mjs';
 import { prepare, prepareTimeline, validateEpisode, check } from './lib/series-plan.mjs';
 import { checkCanvas, thumbnail } from './lib/series-render.mjs';
-import { audioIds, defaults, outputDimensions, planOverlay, sortSceneClips, validateSettings } from './lib/plan.mjs';
+import { audioIds, horizontalFlip, defaults, outputDimensions, planOverlay, sortSceneClips, validateSettings } from './lib/plan.mjs';
 import { fonts } from './lib/overlay-design.mjs';
 import { checkTools, overlayPreview, overlayWidth, probe, renderProject, run } from './lib/media.mjs';
 
@@ -287,7 +287,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
               p.clips = input.clips.map(c => {
                 const asset = p.assets.find(a => a.id === c.assetId && a.role === 'video');
                 if (!asset || !Number.isFinite(c.inSeconds) || !Number.isFinite(c.outSeconds) || c.inSeconds < 0 || c.outSeconds > asset.duration + 0.05 || c.outSeconds - c.inSeconds < 0.25) throw new Error('Each clip needs a valid file and in/out times at least 0.25 seconds apart.');
-                return { assetId: c.assetId, inSeconds: c.inSeconds, outSeconds: c.outSeconds };
+                return { assetId: c.assetId, flipHorizontal: horizontalFlip(c.flipHorizontal), inSeconds: c.inSeconds, outSeconds: c.outSeconds };
               });
             }
           }); json(res, 200, publicProject(project)); return;

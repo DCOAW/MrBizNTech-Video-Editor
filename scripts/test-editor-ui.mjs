@@ -44,6 +44,11 @@ try {
   await page.locator('.broll-row').nth(1).waitFor();
   await page.locator('#upload-progress').waitFor({ state: 'hidden' });
   assert.equal(await page.locator('.clip').count(), 2);
+  const mirror=page.getByLabel('B-roll 1 flip horizontally');
+  await mirror.check();
+  assert.ok(await page.locator('.broll-row').first().locator('img.mirrored').count());
+  await mirror.uncheck();
+  assert.equal(await page.locator('.broll-row').first().locator('img.mirrored').count(),0);
   await page.getByLabel('Automatic placement').selectOption('interval');
   await page.getByLabel('First at (s)').fill('0.5');
   await page.getByLabel('Every (s)').fill('2');

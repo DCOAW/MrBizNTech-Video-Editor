@@ -154,7 +154,7 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     const skip = plan.interview?.cuts.map(({a,b}) => `between(n,${a},${b-1})`).join('+');
     const videoCut = skip ? `select='not(${skip})',setpts=N/(30*TB),` : '';
     const audioCut = skip ? `asetnsamples=n=1600:p=1,aselect='not(${skip})',asetpts=N/SR/TB,` : '';
-    const filters = `[0:v]setpts=PTS-STARTPTS,fps=30,${videoCut}${scale},setsar=1,settb=AVTB,format=yuv420p[v];` +
+    const filters = `[0:v]setpts=PTS-STARTPTS,fps=30,${videoCut}${scale}${segment.flipHorizontal ? ',hflip' : ''},setsar=1,settb=AVTB,format=yuv420p[v];` +
       `[${asset.hasAudio ? '0:a' : '1:a'}]asetpts=PTS-STARTPTS,aresample=48000,${audioCut}aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration=${d}[a]`;
     args.push('-filter_complex', filters, '-map', '[v]', '-map', '[a]', '-t', d, '-c:v', 'libx264', '-preset', 'ultrafast',
       '-crf', '20', '-threads', '2', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', join(dir, `segment-${i}.mp4`));
@@ -235,7 +235,7 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
         '-t', sec(cut.duration), '-i', source(cut.assetId));
       const start = Math.round(cut.start * 30), end = Math.round(cut.end * 30);
       filters.push(`[${input++}:V:0]setpts=PTS-STARTPTS,fps=30:eof_action=pass,scale=${plan.width}:${plan.height}:force_original_aspect_ratio=increase,` +
-        `crop=${plan.width}:${plan.height},setsar=1,format=yuv420p,setpts=PTS+${start}[cut${i}]`);
+        `crop=${plan.width}:${plan.height}${cut.flipHorizontal ? ',hflip' : ''},setsar=1,format=yuv420p,setpts=PTS+${start}[cut${i}]`);
       filters.push(`${picture}[cut${i}]overlay=enable='gte(n,${start})*lt(n,${end})'[placed${i}]`);
       picture = `[placed${i}]`;
     }

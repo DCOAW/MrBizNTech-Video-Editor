@@ -105,7 +105,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
       </section>
     </div>
     <aside class="panel cap-preview"><div class="eyebrow">FRAME PREVIEW</div>
-      <div id="cap-frame"><video muted playsinline preload="auto"></video><canvas></canvas></div>
+      <div id="cap-frame"><div class="camera-layer"><video muted playsinline preload="auto"></video></div><canvas></canvas></div>
       <label class="field">Timeline <output id="cap-clock"></output><input id="cap-seek" type="range" min="0" max="10" value="0" step="0.033333333"></label>
       <label class="check-label"><input id="cap-guides" type="checkbox"> Safe zone</label>
       <p class="field-hint" id="cap-hint">Scrub to check captions and titles together. Generate a draft to confirm exact text edges and transitions.</p>
@@ -116,7 +116,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
   canvas.width=w; canvas.height=h;
   frame.classList.add(p.settings.aspect);
   video.classList.toggle('cover',p.settings.framing==='cover');
-  const zoom=zoomEditor({panel:$('#zoom-panel'),p,track,timeline:()=>timeline,preview,changed,esc,seek,video});
+  const zoom=zoomEditor({panel:$('#zoom-panel'),p,track,timeline:()=>timeline,preview,changed,esc,seek,cameraLayer:$('.camera-layer')});
   function report(message,error=false) {
     if (!screen.isConnected) return;
     $('#cap-status').textContent=message; $('#cap-status').classList.toggle('error-text',error);
@@ -201,6 +201,8 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
     const scale=zoom.paint(t,cut);
     $('#cap-clock').textContent=t.toFixed(2)+'s · '+Math.round(scale*100)+'%';
     const segment=timeline?.segments.findLast(s=>t>=s.timelineStart);
+    video.classList.toggle('mirrored',Boolean((cut ?? segment)?.flipHorizontal));
+    video.classList.toggle('cover',Boolean(cut) || p.settings.framing==='cover');
     if (segment) {
       let offset=t-segment.timelineStart;
       for (const {a,b} of timeline.interview?.cuts??[]) if (offset>=a/30) offset+=(b-a)/30;

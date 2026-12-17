@@ -1,7 +1,7 @@
 import { anchors, profiles, initialZoom, validateZoom, suggestions, windowsFor,
   checkEvents, moveAt, scaleAt, limit } from './zoom.mjs';
 
-export function zoomEditor({panel,p,track,timeline,preview,changed,esc,seek,video}) {
+export function zoomEditor({panel,p,track,timeline,preview,changed,esc,seek,cameraLayer}) {
   let z=p.settings.zoom ?? initialZoom(), picks=[], sample;
   const options=(items,value)=>Object.keys(items).map(k=>
     `<option ${k===value?'selected':''}>${esc(k)}</option>`).join('');
@@ -113,8 +113,8 @@ export function zoomEditor({panel,p,track,timeline,preview,changed,esc,seek,vide
   function paint(time,cut) {
     const move=!cut && [sample,...z.events].find(e=>e && time>=e.start && time<e.end);
     const scale=move ? scaleAt(move,time) : 1;
-    video.style.transformOrigin=move ? anchors[move.focus].map(v=>100*v+'%').join(' ') : '';
-    video.style.transform=move ? 'scale('+scale+')' : '';
+    cameraLayer.style.transformOrigin=move ? anchors[move.focus].map(v=>100*v+'%').join(' ') : '';
+    cameraLayer.style.transform=move ? 'scale('+scale+')' : '';
     return scale;
   }
   draw();

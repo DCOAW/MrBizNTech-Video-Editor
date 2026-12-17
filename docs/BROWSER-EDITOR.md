@@ -332,6 +332,10 @@ for the headless interview test. The editor tests also verify picture and
 audio timing, pause detection, captions and cover downloads with synthetic
 media. These checks use known word times without downloading a speech model.
 
+## Flip a clip horizontally
+
+In **Footage**, check **Flip horizontally** on a camera clip or a B-roll placement. The thumbnail and clip preview show the mirrored image immediately. Scrub the edited timeline in **Captions** or generate a draft to see it with graphics. The setting follows the clip when you reorder it. Each placement has its own switch, including repeated uses of a B-roll file. Captions, titles, logos and end cards keep their intended orientation. Text photographed in the source footage flips with the picture.
+
 ## B-roll cutaways
 
 Under **Footage → Add B-roll**, select one or more videos. Each starts with

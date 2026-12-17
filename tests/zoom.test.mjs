@@ -102,3 +102,39 @@ test('export follows two zooms, preserves a cutaway, fixed captions, duration an
       assert.ok(data[panel+2]>180 && data[panel]<50);
     }
   });
+
+test('horizontal flips apply per placement before captions are drawn', {skip:!ff.stdout?.includes('hflip')},async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'flip-render-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  await mkdir(join(dir,'media'));
+  await run('ffmpeg',['-v','error','-f','lavfi','-i',
+    'color=black:s=180x320:r=30:d=2,drawbox=x=15:y=0:w=30:h=320:t=fill:color=white',
+    '-c:v','libx264','-threads','1',join(dir,'media','asymmetric.mp4')]);
+  const asset={storageName:'asymmetric.mp4',duration:2,hasAudio:false};
+  const id='12345678-1234-1234-1234-123456789abc';
+  const clip={assetId:'clip',inSeconds:0,outSeconds:2};
+  const cut={assetId:id,duration:.5};
+  const track=newCaptions();
+  track.enabled=true;
+  track.cues=[{start:0,end:4,text:'Left'}];
+  Object.assign(track.style,{position:'top-left',background:'#0000ff',opacity:100});
+  const project={assets:[{...asset,id:'clip',role:'video'},{...asset,id,role:'broll'}],
+    clips:[clip,{...clip,flipHorizontal:true}],captionTrack:track,
+    settings:{...defaults,broll:[{...cut,start:1,flipHorizontal:true},{...cut,start:3}]}};
+  const {plan,snapshot}=prepare(project,{assets:[]});
+  const result=await renderProject({project:snapshot,plan,projectDir:dir,jobId:'flip',onUpdate:()=>{}});
+  assert.ok(Math.abs(result.duration-4)<.08);
+  const pixels=spawnSync('ffmpeg',['-v','error','-i',join(dir,'jobs','flip','draft.mp4'),'-vf',
+    "select='eq(n,15)+eq(n,36)+eq(n,75)+eq(n,96)',scale=180:320",'-fps_mode','vfr','-pix_fmt','rgb24','-f','rawvideo','pipe:1']);
+  assert.equal(pixels.status,0,pixels.stderr.toString());
+  assert.equal(pixels.stdout.length,4*180*320*3);
+  for(const [index,flipped] of [false,true,true,false].entries()){
+    const pixel=(x,y,c)=>pixels.stdout[((index*320+y)*180+x)*3+c];
+    assert.equal(pixel(30,150,0)>180,!flipped);
+    assert.equal(pixel(149,150,0)>180,flipped);
+    assert.ok(pixel(19,40,2)>160 && pixel(19,40,0)<60,'caption stays left');
+  }
+  project.clips[0].flipHorizontal='false';
+  assert.throws(()=>prepare(project,{assets:[]}),/Horizontal flip/);
+  assert.throws(()=>validateSettings({broll:[{...cut,flipHorizontal:1}]}),/Horizontal flip/);
+});
