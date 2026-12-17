@@ -24,6 +24,13 @@ function validateTemplates(templates, partial) {
       (t.motion === '' || motions.includes(t.motion)) && easings.includes(t.easing) && plain(t.anchors) &&
       Object.entries(t.anchors).every(([k, v]) => Object.hasOwn(formats, k) && positions.includes(v)),
     'Check timing, position, colors and motion for ' + key + '.');
+    if (t.seriesIntro !== undefined) {
+      const c = t.seriesIntro;
+      check(key === 'intro' && plain(c) && ['badge','speaker','footer'].every(k => typeof c[k] === 'boolean')
+        && string(c.prefix,24) && string(c.website,160) && Number.isInteger(c.total) && range(c.total,0,9999)
+        && ['left','center','right'].includes(c.align) && range(c.width,50,100) && range(c.speakerY,40,90),
+      'Check series intro labels, alignment, series length and placement.');
+    }
   }
 }
 export function validateKit(k, assets) {

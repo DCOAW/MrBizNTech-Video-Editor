@@ -31,6 +31,9 @@ try {
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48"><circle cx="24" cy="24" r="20" fill="#ED241F"/></svg>';
   await page.locator('[data-file=logos]').setInputFiles({name:'mark.svg',mimeType:'image/svg+xml',buffer:Buffer.from(svg)});
   await page.locator('.library img').first().waitFor();
+  await label('Intro layout').selectOption('stack');
+  await label('Website or CTA · blank uses episode CTA').fill('ONANOTHER.WORLD');
+  await label('Stack alignment').selectOption('right');
   await label('Template').selectOption('title');
   await label('Custom text · leave blank for metadata').fill('12 Days of Possibilities');
   await click('Replay ↻');
@@ -41,6 +44,7 @@ try {
   await click('Export JSON');
   const exported = await readFile(await (await download).path());
   assert.equal(JSON.parse(exported).kit.logos.length,1);
+  assert.equal(JSON.parse(exported).kit.templates.intro.seriesIntro.website,'ONANOTHER.WORLD');
   await page.locator('[data-file=import]').setInputFiles({name:'kit.json',mimeType:'application/json',buffer:exported});
   await page.getByText('Imported a new kit').waitFor();
   await click('Campaign'); await click('＋ New episode');
@@ -54,6 +58,14 @@ try {
   await page.reload();
   await label('Episode title').waitFor();
   assert.equal(await label('Episode title').inputValue(),'Founder story');
+  await label('Template').selectOption('intro');
+  assert.equal(await label('Intro layout').inputValue(),'stack');
+  assert.equal(await label('Intro layout').isDisabled(),true);
+  await click('Override for this episode');
+  await label('Badge label').fill('PART');
+  await click('Save episode'); await saved();
+  await page.reload();
+  assert.equal(await label('Badge label').inputValue(),'PART');
   await page.setViewportSize({width:390,height:844});
   await page.screenshot({path:evidence+'/episode.png',fullPage:true});
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'Narrow screen overflow');

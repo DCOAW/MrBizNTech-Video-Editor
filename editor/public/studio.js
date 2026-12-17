@@ -1,6 +1,9 @@
 import { logoBytes } from './logo.js';
 import { newEpisode, newKit, resolveBrand, formats, styles, names, palette, parseCaptions,
   motions, easings, positions, compileScenes } from './series.mjs';
+import { newSeriesIntro } from './series-intro.mjs';
+import { textZones } from './text-layout.mjs';
+import { drawCaptions } from './captions.mjs';
 import { drawStudio } from './series-draw.mjs';
 import { fonts } from './overlay-design.mjs';
 
@@ -21,6 +24,7 @@ const notice = (message, error = false) => {
 let token, data, projects, campaign, kit, project, episode, tab = 'Campaign', kind = 'intro';
 let dirty = false, busy = false, animation, fields = [], previewVersion = 0;
 const view = { aspect: 'vertical', guides: true };
+let referenceURL;
 const selected = new Set(), images = new Map();
 const kitFor = () => data.kits.find(k => k.id === campaign.kitId);
 const episodes = () => projects.filter(p => p.episode?.campaignId === campaign.id).sort((a,b) => a.episode.number-b.episode.number);
@@ -110,11 +114,21 @@ function kitPage() {
     ${library('logos','Logos')}${library('music','Music')}${library('sounds','Sound effects')}
     ${templatesPanel(kit, false)}`;
 }
+function introControls(t) {
+  const c = t.seriesIntro;
+  return choose('intro-layout', {classic:'Series logo',stack:'Branded series intro'},c?'stack':'classic','Intro layout')
+    + (c ? grid(toggle(c,'badge','Show episode badge'),bind(c,'prefix','Badge label'),
+      num(c,'total','Episodes in series (0 hides total)'),toggle(c,'speaker','Show speaker and role'),
+      num(c,'speakerY','Speaker position (% down safe area, 40–90)'),toggle(c,'footer','Show website / CTA'),
+      bind(c,'website','Website or CTA · blank uses episode CTA'),bind(c,'align','Stack alignment',dictionary(['left','center','right'])),
+      num(c,'width','Stack width (% of safe area, 50–100)')) : '');
+}
 function templatesPanel(b, local) {
   const t = b.templates[kind], inherited = local && !episode.templates[kind];
+  const stacked = kind === 'intro' && t.seriesIntro;
   const fields = [
-    toggle(t,'enabled','Include in export'), bind(t,'position','Default position',dictionary(positions)),
-    bind(t.anchors,view.aspect,'Position for '+formats[view.aspect],{'':'Default',...dictionary(positions)}),
+    toggle(t,'enabled','Include in export'), ...(stacked ? [] : [bind(t,'position','Default position',dictionary(positions)),
+    bind(t.anchors,view.aspect,'Position for '+formats[view.aspect],{'':'Default',...dictionary(positions)})]),
     num(t,'size','Type scale (0.25–2)'), num(t,'opacity','Opacity (0–1)'),
     bind(t,'font','Type family',{'':'Brand font', ...fonts}),
     bind(t,'motion','Animation',{'':'Editing style', ...dictionary(motions)}),
@@ -124,12 +138,14 @@ function templatesPanel(b, local) {
   return `<div class="columns"><section><div class="eyebrow">${local?'Episode motion':'Reusable motion'}</div>
     ${choose('kind', names, kind, 'Template')}
     ${local ? button('template',inherited?'Override for this episode':'Restore kit template') : ''}
-    <fieldset ${inherited?'disabled':''}>${kind === 'captions'?'<p>Text and timing come from the speech segments.</p>':bind(t,'text','Custom text · leave blank for metadata')}
+    <fieldset ${inherited?'disabled':''}>${kind === 'intro'?introControls(t):''}${kind === 'captions'?'<p>Text and timing come from the speech segments.</p>':bind(t,'text','Custom text · leave blank for metadata')}
     ${grid(...fields,bind(t,'color','Text hex · blank for brand'),bind(t,'background','Background hex · blank for brand'))}</fieldset>
     ${saveButton()}</section>
     <section class="preview"><div class="tools"><h2>Motion preview</h2>${button('play','Replay ↻')}</div>
     <canvas id="preview" aria-label="Animated brand sample"></canvas>
     ${grid(choose('aspect', formats,view.aspect,'Preview frame'),toggle(view,'guides','Safe zone'))}
+    ${stacked ? upload('intro-frame','Preview over a footage still','.png,.jpg,.jpeg,.webp') : ''}
+    ${stacked && view.aspect === 'vertical' ? '<p>Instagram composition guide · dashed lines show a centered 4:5 crop, amber marks the eye line, and orange reserves the right controls. These are approximate.</p>' : ''}
     <p>Missing text uses examples here. The export uses saved text only. Guides stay out of the export.</p></section></div>`;
 }
 
@@ -193,6 +209,11 @@ async function play(animate) {
   const e = tab === 'Episode' ? structuredClone(episode) : newEpisode(campaign.id,1);
   const b = structuredClone(tab === 'Episode' ? resolveBrand(kitFor(),e) : kit);
   const t = b.templates[kind];
+  const stacked = kind === 'intro' && t.seriesIntro;
+  if (stacked && referenceURL) {
+    canvas.style.backgroundImage = 'url('+referenceURL+')';
+    canvas.style.backgroundSize = 'cover'; canvas.style.backgroundPosition = 'center';
+  }
   fontReady ??= Promise.all(Object.entries(fonts).map(async ([key,f])=>{
     const face = await new FontFace('series-'+key, 'url(/fonts/'+f.file+')').load();
     document.fonts.add(face);
@@ -205,17 +226,29 @@ async function play(animate) {
   if (version !== previewVersion || !canvas.isConnected) return;
   const examples = { title:'New worlds. Real possibilities.', speaker:'Dennis Campbell', role:'MrBizNTech', statistic:'12 days', source:'Campaign schedule',
     quote:'Imagine your future.', partner:'On Another World', impact:'Community spotlight', cta:'Follow the series' };
-  for (const [k,v] of Object.entries(examples)) if (!e[k]) e[k] = v;
+  if (!stacked || tab !== 'Episode') {
+    for (const [k,v] of Object.entries(examples)) if (!e[k]) e[k] = v;
+  }
   const length = Math.max(0.2,Math.min(5,kind === 'captions'?2:t.duration));
-  e.cues = [{ start:0, end:length, text:e.cues[0]?.text || 'Real possibilities' }];
+  const captions = b.templates.captions;
+  const styled = stacked && tab === 'Episode' && project.captionTrack?.enabled && project.captionTrack.cues.length
+    ? project.captionTrack : null;
+  if (!stacked || tab !== 'Episode') e.cues = [{ start:0, end:length, text:e.cues[0]?.text || 'Real possibilities' }];
+  else e.cues = e.cues.map(c=>({...c,start:c.start-t.start,end:c.end-t.start})).filter(c=>c.end>0 && c.start<length);
   b.templates = { [kind]:{ ...t, enabled:true, start:0 } };
+  if (stacked && captions.enabled && !styled) b.templates.captions = captions;
   const model = { brand:b, campaign, episode:e };
   model.scenes = compileScenes(model, length, [{}, {timelineStart:0}]);
   [canvas.width, canvas.height] = { vertical:[540,960], landscape:[960,540], portrait:[544,680], square:[540,540] }[view.aspect];
+  const zones = stacked ? textZones(canvas.width,canvas.height,view.aspect,styled ? {
+    ...styled,cues:styled.cues.map(c=>({...c,start:c.start-t.start,end:c.end-t.start}))
+  } : null,model) : undefined;
   const start = performance.now();
   function frame(now) {
     const time = animate ? (now-start)/1000 : length/2;
-    drawStudio(canvas.getContext('2d'), model, view.aspect, time>=length?length/2:time, images, view.guides);
+    const at = time>=length?length/2:time, ctx = canvas.getContext('2d');
+    drawStudio(ctx, model, view.aspect, at, images, view.guides, zones);
+    if (styled) drawCaptions(ctx,styled,view.aspect,at+t.start,null);
     if (animate && time < length) animation = requestAnimationFrame(frame);
   }
   frame(start);
@@ -385,12 +418,23 @@ $('#studio').addEventListener('change', ({target:el}) => {
     else delete episode.overrides[override];
     modified(); perform(async()=>{}); return;
   }
+  if (file === 'intro-frame' && el.files.length) {
+    if (referenceURL) URL.revokeObjectURL(referenceURL);
+    referenceURL = URL.createObjectURL(el.files[0]);
+    play(false).catch(report); return;
+  }
   if (file && el.files.length) perform(()=>files(file,[...el.files]));
   if (choose) perform(async()=>{
     if (['campaign','kit','attach'].includes(choose) && dirty) await save();
     if (choose === 'campaign') resetCampaign(el.value);
     if (choose === 'kit') kit = structuredClone(data.kits.find(k=>k.id===el.value));
     if (choose === 'attach' && el.value) await openEpisode(el.value);
+    if (choose === 'intro-layout') {
+      const intro = (tab === 'Episode' ? episode.templates : kit.templates).intro;
+      if (el.value === 'stack') intro.seriesIntro = newSeriesIntro();
+      else delete intro.seriesIntro;
+      modified();
+    }
     if (choose === 'kind') kind = el.value;
     if (choose === 'aspect') view.aspect = el.value;
   });

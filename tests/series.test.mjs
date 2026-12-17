@@ -9,6 +9,8 @@ import { createCanvas } from '@napi-rs/canvas';
 import { newKit, newEpisode, parseCaptions, formats } from '../editor/lib/series.mjs';
 import { prepare, validateKit } from '../editor/lib/series-plan.mjs';
 import { drawStudio, safeZone } from '../editor/lib/series-draw.mjs';
+import { textZones } from '../editor/lib/text-layout.mjs';
+import { newSeriesIntro, introFrame } from '../editor/lib/series-intro.mjs';
 import { normalizeLogo } from '../editor/lib/series-render.mjs';
 import { renderProject, run } from '../editor/lib/media.mjs';
 import { createEditorApp } from '../editor/server.mjs';
@@ -202,5 +204,61 @@ test('all nine templates render inside guides with every animation and editing s
       drawStudio(ctx,{ ...studio, scenes:[scene] },'vertical',(scene.start+scene.end)/2,new Map());
       assert.ok(ctx.getImageData(0,0,360,640).data.some((v,i)=>i%4===3 && v>200),scene.kind);
     }
+  }
+});
+
+test('stacked intro inherits episode metadata and reserves space for captions and the footer', () => {
+  const {kit,e,p,store} = fixture();
+  const cfg = newSeriesIntro();
+  Object.assign(kit.templates.intro,{motion:'still',seriesIntro:cfg});
+  Object.assign(e,{number:2,speaker:'Dennis Campbell',role:'CEO, OAW',cta:'ONANOTHER.WORLD'});
+  const {studio} = prepare(p,store).plan;
+  const intro = studio.scenes.find(s => s.kind === 'intro');
+  const caption = studio.scenes.find(s => s.kind === 'captions');
+  const ctx = createCanvas(540,960).getContext('2d');
+  const zones = textZones(540,960,'vertical',null,studio);
+  assert.ok(zones.get(intro).footer.y >= zones.get(caption).y+zones.get(caption).h);
+  const printed = [];
+  const fill = ctx.fillText.bind(ctx);
+  ctx.fillText = (s,...args) => { printed.push(s); fill(s,...args); };
+  drawStudio(ctx,studio,'vertical',1,new Map(),false,zones);
+  for (const s of ['DAY 02/12','Dennis Campbell','CEO, OAW','ONANOTHER.WORLD',studio.campaign.name])
+    assert.ok(printed.includes(s),s);
+  const frame = introFrame(540,960,'vertical',safeZone(540,960,'vertical'));
+  const rightRail = () => ctx.getImageData(535,480,1,1).data[3];
+  assert.equal(rightRail(),0);
+  assert.equal(ctx.getImageData(270,Math.round(frame.y+frame.h*.38),1,1).data[3],0);
+  drawStudio(ctx,studio,'vertical',1,new Map(),true,zones);
+  assert.ok(rightRail()>0);
+  e.templates.intro = structuredClone(kit.templates.intro);
+  e.templates.intro.seriesIntro.badge = false;
+  assert.equal(prepare(p,store).plan.studio.brand.templates.intro.seriesIntro.badge,false);
+  assert.equal(cfg.badge,true);
+  cfg.width = 101;
+  assert.throws(() => validateKit(kit,[]),/series intro/);
+});
+
+test('encoded series intro appears over footage only inside its saved time range', {skip:!media}, async t => {
+  const root = await mkdtemp(join(tmpdir(),'intro-render-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  await mkdir(join(root,'media'));
+  await run('ffmpeg',['-v','error','-f','lavfi','-i','color=blue:s=120x160:r=30:d=2','-threads','1',join(root,'media','test.mp4')]);
+  const {p,store,kit,e} = fixture();
+  for (const t of Object.values(kit.templates)) t.enabled = false;
+  Object.assign(kit.templates.intro,{start:.5,duration:1,enabled:true,motion:'still',seriesIntro:newSeriesIntro()});
+  e.cta = 'ONANOTHER.WORLD';
+  p.assets[0].hasAudio = false;
+  p.settings.aspect = 'vertical';
+  p.settings.framing = 'cover';
+  const {snapshot,plan} = prepare(p,store);
+  const {width:w,height:h} = await renderProject({project:snapshot,plan,projectDir:root,jobId:'stack',onUpdate(){}});
+  const frame = introFrame(w,h,'vertical',safeZone(w,h,'vertical'));
+  const x = Math.ceil(frame.x+w*.012), y = Math.ceil(frame.y+w*.045);
+  for (const [at,shouldBeBlue] of [[.2,true],[.8,false],[1.8,true]]) {
+    const pixel = spawnSync('ffmpeg',['-v','error','-ss',String(at),'-i',join(root,'jobs/stack/draft.mp4'),
+      '-vf',`format=rgb24,crop=1:1:${x}:${y}`,'-frames:v','1','-f','rawvideo','pipe:1']);
+    assert.equal(pixel.status,0,pixel.stderr.toString());
+    assert.equal(pixel.stdout.length,3);
+    assert.equal(pixel.stdout[2]>180,shouldBeBlue,'banner at '+at);
   }
 });

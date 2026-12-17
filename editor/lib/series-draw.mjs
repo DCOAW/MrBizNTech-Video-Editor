@@ -1,4 +1,5 @@
 // Canvas 2D runs in both the browser preview and the offline render worker.
+import { drawSeriesIntro, introFrame, introGuide } from './series-intro.mjs';
 import { styles } from './series.mjs';
 
 import { safeZone, textZones } from './text-layout.mjs';
@@ -42,6 +43,14 @@ export function drawStudio(ctx, studio, aspect, time, images, guides = false, zo
     const v = t.easing === 'smooth' ? u*u*(3-2*u) : t.easing === 'ease-out' ? 1-(1-u)**3 : u;
     ctx.save();
     ctx.globalAlpha = v*t.opacity;
+    if (kind === 'intro' && t.seriesIntro) {
+      const size = unit*b.markSize;
+      const mark = b.watermark !== 'off' && b.logos.length && b.markOpacity > 0
+        ? [...anchor(frame,b.watermark,size,size),size] : null;
+      drawSeriesIntro(ctx, studio, scene, t, introFrame(w,h,aspect,frame), reserved, v, effect, mark);
+      ctx.restore();
+      continue;
+    }
     if (kind === 'transition') {
       ctx.fillStyle = b[accent];
       ctx.fillRect(0, 0, w, h);
@@ -67,7 +76,7 @@ export function drawStudio(ctx, studio, aspect, time, images, guides = false, zo
     ctx.font = size+'px series-'+face;
     const width = caption && rows.length === 1 ? Math.min(zone.w, ctx.measureText(rows[0]).width+2*pad) : maxWidth+2*pad;
     const position = t.anchors[aspect] || t.position;
-    const [x, preferredY] = anchor(frame, position, width, height);
+    const [x, preferredY] = anchor(caption && reserved ? zone : frame, position, width, height);
     const y = caption && reserved ? anchor(zone,position,width,height)[1]
       : Math.max(zone.y, Math.min(preferredY+(zone.shift ?? 0), zone.y+zone.h-height));
     // Keep the animated entrance and exit inside the same free space as the card.
@@ -132,7 +141,9 @@ export function drawStudio(ctx, studio, aspect, time, images, guides = false, zo
     logo(ctx, images.get(b.logos[0]), x, y, size, size);
     ctx.restore();
   }
-  if (guides) {
+  if (guides && aspect === 'vertical' && b.templates.intro?.seriesIntro) {
+    introGuide(ctx,introFrame(w,h,aspect,frame));
+  } else if (guides) {
     ctx.save(); ctx.strokeStyle = '#cbf582'; ctx.lineWidth = 2;
     ctx.setLineDash([10, 8]); ctx.strokeRect(frame.x, frame.y, frame.w, frame.h); ctx.restore();
   }
