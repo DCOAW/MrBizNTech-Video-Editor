@@ -35,6 +35,11 @@ try {
   await click('Create project');
   await page.locator('#video-files').setInputFiles(join(scratch,'guest.mp4'));
   await page.locator('.clip').waitFor();
+  await page.getByRole('checkbox',{name:'Clip 1 flip horizontally'}).check();
+  assert.ok(await page.locator('.clip img.mirrored').count());
+  await click('Preview clip 1');
+  await page.locator('#source-dialog video.mirrored').waitFor();
+  await click('Close preview');
   await page.locator('.step[data-step="2"]').click();
   await click('Add text overlay');
   await page.getByLabel('Overlay 1 text').fill('WELCOME');
@@ -77,7 +82,7 @@ try {
   const move=page.locator('[data-move]');
   await move.locator('[data-zoom="peak"]').fill('116');
   await move.locator('[data-zoom="peak"]').blur();
-  await page.waitForFunction(()=>document.querySelector('#cap-frame video').style.transform==='scale(1.16)');
+  await page.waitForFunction(()=>document.querySelector('#cap-frame .camera-layer').style.transform==='scale(1.16)');
   await control('opacity').fill('90');
   await control('background').fill('#350066');
   await page.locator('#logo-file').setInputFiles({name:'mark.svg',mimeType:'image/svg+xml',
@@ -132,6 +137,7 @@ try {
   assert.equal(await control('card.backgroundColor').inputValue(),'#123456');
   assert.equal(await control('card.transition').inputValue(),'slideleft');
   await control('card.backgroundId').selectOption('');
+  await page.locator('#cap-frame video.mirrored').waitFor();
   assert.equal(await control('position').inputValue(),'top');
   assert.equal(await control('overlayOffset').inputValue(),'8');
   assert.equal(await control('font').inputValue(),'archivo');

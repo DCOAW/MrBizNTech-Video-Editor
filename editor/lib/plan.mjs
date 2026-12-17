@@ -16,6 +16,11 @@ function number(value, name, min, max) {
   return value;
 }
 
+export function horizontalFlip(value = false) {
+  if (typeof value !== 'boolean') throw new Error('Horizontal flip must be on or off.');
+  return value;
+}
+
 export function validateSettings(input = {}) {
   const s = { ...defaults };
   for (const key of Object.keys(defaults)) if (Object.hasOwn(input, key)) s[key] = input[key];
@@ -62,7 +67,7 @@ export function validateSettings(input = {}) {
     const label = `B-roll ${i + 1}`;
     if (typeof cut?.assetId !== 'string' || !/^[a-f0-9-]{36}$/.test(cut.assetId)) throw new Error(`${label} needs a video file.`);
     return {
-      assetId: cut.assetId,
+      assetId: cut.assetId, flipHorizontal: horizontalFlip(cut.flipHorizontal),
       start: cut.start == null ? null : number(cut.start, label + ' timeline start', 0, 7200),
       sourceStart: number(cut.sourceStart ?? 0, label + ' source start', 0, 7200),
       duration: number(cut.duration, label + ' length', 0.1, 7200),
@@ -185,7 +190,7 @@ function planBroll(settings, assets, duration) {
     cursor = after(item);
   }
   return [...fixed, ...automatic].sort((a, b) => a.at - b.at).map(item => ({
-    assetId: item.assetId, name: item.name, sourceStart: item.sourceStart, auto: item.auto,
+    assetId: item.assetId, flipHorizontal: item.flipHorizontal, name: item.name, sourceStart: item.sourceStart, auto: item.auto,
     start: item.at / 30, end: after(item) / 30, duration: item.length / 30,
   }));
 }
@@ -211,7 +216,7 @@ export function buildPlan(project, interviewFrames) {
     const start = number(clip.inSeconds, `Clip ${index + 1} start`, 0, asset.duration);
     const end = number(clip.outSeconds, `Clip ${index + 1} end`, 0, asset.duration + 0.05);
     if (end - start < 0.25) throw new Error(`Clip ${index + 1} must retain at least 0.25 seconds.`);
-    return { assetId: asset.id, name: asset.name, sourceStart: start, sourceEnd: Math.min(end, asset.duration), duration: Math.min(end, asset.duration) - start };
+    return { assetId: asset.id, flipHorizontal: horizontalFlip(clip.flipHorizontal), name: asset.name, sourceStart: start, sourceEnd: Math.min(end, asset.duration), duration: Math.min(end, asset.duration) - start };
   });
   const n = segments.length, available = segments.reduce((sum, c) => sum + c.duration, 0);
   let target = s.mode === 'target' ? s.targetSeconds : null;

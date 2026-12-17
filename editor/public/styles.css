@@ -154,3 +154,8 @@ textarea[data-overlay="text"] { min-height: 0; }
 .zoom-list .cap-actions { justify-content:space-between; }
 .zoom-list .cap-actions span { color:var(--accent); font-size:12px; }
 #zoom-status { color:var(--accent); }
+
+#cap-frame .camera-layer { position:absolute; inset:0; }
+.mirrored { transform:scaleX(-1); }
+#source-video.mirrored::-webkit-media-controls { transform:scaleX(-1); }
+.flip-control { margin-top:4px; font-size:12px; }

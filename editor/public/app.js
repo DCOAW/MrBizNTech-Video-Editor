@@ -110,9 +110,10 @@ function brollPanel({ assets, settings }) {
       const field = (key, label, min) => `<label class="field">${label}<input type="number" aria-label="B-roll ${i+1} ${label}" min="${min}" step="0.01" data-broll="${key}" data-index="${i}" value="${cut[key]}"></label>`;
       return `<article class="broll-row">
         <button class="broll-source" data-action="preview" data-id="${a.id}" aria-label="Preview B-roll ${i+1}">
-          <img src="${assetURL(a.id)}/thumbnail" alt="" loading="lazy"><span>${escape(a.name)}<small>▷ Preview · ${duration(a.duration)}</small></span>
+          <img class="${cut.flipHorizontal?'mirrored':''}" src="${assetURL(a.id)}/thumbnail" alt="" loading="lazy"><span>${escape(a.name)}<small>▷ Preview · ${duration(a.duration)}</small></span>
         </button>
         <div class="broll-fields">
+          ${flipControl('broll',i,cut.flipHorizontal)}
           <label class="field">Placement<select aria-label="B-roll ${i+1} placement" data-broll="mode" data-index="${i}">
             <option value="auto">Auto</option><option value="manual"${selected(cut.start != null, true)}>Manual</option>
           </select></label>
@@ -126,6 +127,11 @@ function brollPanel({ assets, settings }) {
   </section>`;
 }
 
+function flipControl(kind, index, flipped) {
+  const label = kind === 'clip' ? 'Clip' : 'B-roll';
+  return `<label class="check-label flip-control"><input type="checkbox" data-flip="${kind}" data-index="${index}" aria-label="${label} ${index+1} flip horizontally" ${flipped?'checked':''}>Flip horizontally</label>`;
+}
+
 function renderFootage() {
   const p = state.project, total = p.clips.reduce((sum, c) => sum + c.outSeconds - c.inSeconds, 0), used = new Set(p.clips.map(c => c.assetId));
   const unused = p.assets.filter(a => a.role === 'video' && !used.has(a.id));
@@ -134,7 +140,7 @@ function renderFootage() {
     <div class="sequence-top"><h3>YOUR SEQUENCE <span> / ${p.clips.length} clips</span></h3><span>${duration(total)} selected before transitions</span></div>
     <div class="clip-list" id="clip-list">${p.clips.length ? p.clips.map((clip, i) => {
       const a = p.assets.find(a => a.id === clip.assetId);
-      return `<article class="clip" draggable="true" data-index="${i}"><span class="clip-number" title="Drag to reorder">${String(i + 1).padStart(2, '0')}</span><img src="${assetURL(a.id)}/thumbnail" alt="" loading="lazy"><div class="clip-name"><strong>${escape(a.name)}</strong><small>${duration(a.duration)} · ${a.width} × ${a.height} · ${a.hasAudio ? 'With audio' : 'Silent'}</small></div><div class="clip-trims"><label>IN / SEC<input type="number" min="0" step="0.1" max="${a.duration}" value="${Number(clip.inSeconds.toFixed(3))}" data-trim="inSeconds" data-index="${i}" aria-label="Clip ${i + 1} start seconds"></label><label>OUT / SEC<input type="number" min="0.25" step="0.1" max="${a.duration}" value="${Number(clip.outSeconds.toFixed(3))}" data-trim="outSeconds" data-index="${i}" aria-label="Clip ${i + 1} end seconds"></label></div><div class="clip-actions"><button class="icon-button" data-action="preview" data-id="${a.id}" aria-label="Preview clip ${i + 1}" title="Preview">▷</button><button class="icon-button" data-action="up" data-index="${i}" aria-label="Move clip ${i + 1} up" title="Move up">↑</button><button class="icon-button" data-action="down" data-index="${i}" aria-label="Move clip ${i + 1} down" title="Move down">↓</button><button class="icon-button" data-action="remove" data-index="${i}" aria-label="Remove clip ${i + 1} from sequence" title="Remove from sequence">×</button></div></article>`;
+      return `<article class="clip" draggable="true" data-index="${i}"><span class="clip-number" title="Drag to reorder">${String(i + 1).padStart(2, '0')}</span><img class="${clip.flipHorizontal?'mirrored':''}" src="${assetURL(a.id)}/thumbnail" alt="" loading="lazy"><div class="clip-name"><strong>${escape(a.name)}</strong><small>${duration(a.duration)} · ${a.width} × ${a.height} · ${a.hasAudio ? 'With audio' : 'Silent'}</small>${flipControl('clip',i,clip.flipHorizontal)}</div><div class="clip-trims"><label>IN / SEC<input type="number" min="0" step="0.1" max="${a.duration}" value="${Number(clip.inSeconds.toFixed(3))}" data-trim="inSeconds" data-index="${i}" aria-label="Clip ${i + 1} start seconds"></label><label>OUT / SEC<input type="number" min="0.25" step="0.1" max="${a.duration}" value="${Number(clip.outSeconds.toFixed(3))}" data-trim="outSeconds" data-index="${i}" aria-label="Clip ${i + 1} end seconds"></label></div><div class="clip-actions"><button class="icon-button" data-action="preview" data-id="${a.id}" aria-label="Preview clip ${i + 1}" title="Preview">▷</button><button class="icon-button" data-action="up" data-index="${i}" aria-label="Move clip ${i + 1} up" title="Move up">↑</button><button class="icon-button" data-action="down" data-index="${i}" aria-label="Move clip ${i + 1} down" title="Move down">↓</button><button class="icon-button" data-action="remove" data-index="${i}" aria-label="Remove clip ${i + 1} from sequence" title="Remove from sequence">×</button></div></article>`;
     }).join('') : '<div class="sequence-empty">Your sequence is a blank canvas.<br>Upload a few clips to get started.</div>'}</div>
     ${unused.length ? `<details class="source-shelf"><summary>${unused.length} source file(s) outside this sequence</summary>${unused.map(a => `<button class="secondary" data-action="restore" data-id="${a.id}">＋ ${escape(a.name)}</button>`).join('')}</details>` : ''}
     ${interviewPanel(p,escape)}
@@ -427,7 +433,7 @@ $('#main').addEventListener('click', async e => {
     }
     if (action === 'version') { state.jobId = button.dataset.id; renderReview(true); return; }
     if (action === 'cancel-render') { await api(`/api/projects/${state.project.id}/jobs/${button.dataset.id}/cancel`, { method: 'POST' }); notify('Cancellation requested.'); return; }
-    if (action === 'preview') { const a = state.project.assets.find(a => a.id === button.dataset.id); $('#source-name').textContent = a.name; $('#source-video').src = assetURL(a.id); $('#source-dialog').showModal(); return; }
+    if (action === 'preview') { const a = state.project.assets.find(a => a.id === button.dataset.id); $('#source-name').textContent = a.name; $('#source-video').classList.toggle('mirrored',Boolean(button.closest('article')?.querySelector('[data-flip]')?.checked)); $('#source-video').src = assetURL(a.id); $('#source-dialog').showModal(); return; }
     if (action === 'note') { state.project.settings.instructions = `${state.project.settings.instructions}${state.project.settings.instructions ? '\n' : ''}${button.dataset.note}.`; changed(); renderEdit(); return; }
     const clips = state.project.clips, index = Number(button.dataset.index);
     if (action === 'remove') clips.splice(index, 1);
@@ -446,6 +452,14 @@ $('#main').addEventListener('toggle', e => {
 }, true);
 $('#main').addEventListener('input', e => {
   if (state.busy) return;
+  const {flip,index} = e.target.dataset;
+  if (flip) {
+    const placement = flip === 'clip' ? state.project.clips[index] : state.project.settings.broll[index];
+    placement.flipHorizontal = e.target.checked;
+    e.target.closest('article').querySelector('img').classList.toggle('mirrored',placement.flipHorizontal);
+    changed();
+    return;
+  }
   const { quick, cut, word } = e.target.dataset;
   const i = state.project.interview;
   if (quick || cut || word !== undefined) {
