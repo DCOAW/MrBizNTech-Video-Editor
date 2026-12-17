@@ -1,3 +1,4 @@
+import { checkLayout,sizes } from './canvas-layout.mjs';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join, extname } from 'node:path';
@@ -32,6 +33,12 @@ export async function openStudio(dataDir, atomic) {
   }
   function save(kind, input) {
     return write(draft => {
+      if(kind==='layouts'){
+        check(typeof input.name==='string' && input.name.trim() && input.name.length<=100 && Object.hasOwn(sizes,input.aspect),'Enter a preset name and valid aspect.');
+        const item={id:randomUUID(),name:input.name.trim(),aspect:input.aspect,layout:checkLayout(input.layout)};
+        (draft.layouts??=[]).push(item);
+        return item;
+      }
       check(kind === 'kits' || kind === 'campaigns', 'Choose kits or campaigns.');
       const list = draft[kind], index = list.findIndex(x => x.id === input.id);
       check(!input.id || index >= 0, 'Record not found.');

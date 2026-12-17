@@ -160,3 +160,31 @@ textarea[data-overlay="text"] { min-height: 0; }
 .mirrored { transform:scaleX(-1); }
 #source-video.mirrored::-webkit-media-controls { transform:scaleX(-1); }
 .flip-control { margin-top:4px; font-size:12px; }
+
+.stepper {grid-template-columns:repeat(6,minmax(0,1fr))}
+.lay-work {display:grid;grid-template-columns:minmax(0,1.25fr) minmax(280px,.75fr);gap:18px;align-items:start}
+.lay-stage {position:sticky;top:12px}
+.lay-bar,.lay-clock,.lay-actions,.lay-tabs {display:flex;gap:10px;align-items:center}
+.lay-bar {justify-content:space-between;margin-bottom:14px}
+.lay-bar span,.lay-clock output {font:12px monospace;color:var(--muted)}
+.lay-board {display:grid;place-items:center;padding:12px;background:#111716;border:1px solid var(--border);border-radius:8px}
+.lay-frame {position:relative;overflow:hidden;background:repeating-conic-gradient(#293032 0% 25%,#333a3a 0% 50%) 0 0/16px 16px}
+.lay-frame canvas {position:absolute;inset:0;width:100%;height:100%}
+.lay-frame [data-guides] {touch-action:none;cursor:move}
+.lay-clock {margin:16px 0 8px;font-size:13px}
+.lay-clock input {min-width:45px;flex:1}
+.lay-tools {display:grid;gap:15px}
+.lay-tools label {display:grid;gap:5px;font-size:13px;margin-bottom:9px}
+.lay-tools label.lay-check {display:flex;align-items:center;gap:6px}
+.lay-check input {width:auto}
+.lay-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 10px}
+.lay-tools fieldset {padding:0;border:0;min-width:0}
+.lay-tools textarea,.lay-tools select,.lay-tools input:not([type=checkbox]) {width:100%;min-width:0}
+.lay-tools input[type=color] {height:38px}
+.lay-tools .lay-upload input {display:none}
+.lay-tabs {border-block:1px solid var(--border);padding:9px 0;gap:4px}
+.lay-tabs button {flex:1;padding:6px}
+.lay-tabs [aria-pressed=true] {color:var(--accent);border-color:var(--accent)}
+@media(max-width:900px){.lay-work{grid-template-columns:1fr}.lay-stage{position:static}.lay-board .lay-frame{max-height:50vh;width:auto!important;max-width:100%;height:48vh}}
+
+.lay-source{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}

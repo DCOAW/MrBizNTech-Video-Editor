@@ -78,7 +78,7 @@ function queuePanel(queue) {
         ${j?.error?`<p class="error">${esc(j.error)}</p>`:''}</div>
         ${button('episode','Episode settings',p.id)}<a href="/?project=${p.id}">Editor ↗</a>
         ${running ? button('cancel','Cancel',p.id) : button('render',j?.status === 'failed'?'Retry':'Render',p.id)}
-        ${j?.status === 'completed' ? `<a href="/api/projects/${p.id}/jobs/${j.id}/video?download">MP4 ↓</a>` : ''}
+        ${j?.status === 'completed' ? `<a href="/api/projects/${p.id}/jobs/${j.id}/video?download">${j.output?.extension==='mov'?'MOV':'MP4'} ↓</a>` : ''}
         <a href="/api/projects/${p.id}/thumbnail" download="episode-${p.episode.number}.png">Thumbnail ↓</a></div>`;
     }).join('') || '<p>Add your first episode to begin. Each episode has its own footage, sound, captions and delivery settings.</p>'}
   </section>`;
@@ -274,7 +274,7 @@ async function save() {
     const { aspect, quality } = project.settings;
     if (!project.id) project = await api('projects',{ name:episode.title });
     const latest = await api('projects/'+project.id);
-    project = await api('projects/'+project.id, { name:episode.title, episode, settings:{ ...latest.settings, aspect, quality } },'PATCH');
+    project = await api('projects/'+project.id, { name:episode.title, episode, settings:{ ...latest.settings, aspect, quality, layout:latest.settings.layout && aspect!==latest.settings.aspect ? {...latest.settings.layout,custom:null} : latest.settings.layout } },'PATCH');
     episode = project.episode;
     history.replaceState(null,'','/studio?project='+project.id);
     await refresh();
