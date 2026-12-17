@@ -11,7 +11,7 @@ import { spawn } from 'node:child_process';
 import { validateInterview } from './lib/interview.mjs';
 import { scanTake } from './lib/interview-scan.mjs';
 import { openStudio } from './lib/series-store.mjs';
-import { generateCaptions } from './lib/caption-audio.mjs';
+import { generateCaptions, scanSpeechPauses } from './lib/caption-audio.mjs';
 import { validateCaptions } from './lib/captions.mjs';
 import { prepare, prepareTimeline, validateEpisode, check } from './lib/series-plan.mjs';
 import { checkCanvas, thumbnail } from './lib/series-render.mjs';
@@ -261,7 +261,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         const [, id, action = ''] = route;
         if (!action && req.method === 'DELETE') { await deleteProject(id, res); return; }
         if (deleting.has(id)) { json(res, 409, { error: 'This project is being deleted.' }); return; }
-        if (req.method === 'POST' && (action === 'assets' || action === 'interview-scan' || action === 'auto-captions')) {
+        if (req.method === 'POST' && (action === 'assets' || action === 'interview-scan' || action === 'scan-section-pauses' || action === 'auto-captions')) {
           mediaProject = id;
           mediaWork.set(id, (mediaWork.get(id) || 0) + 1);
         }
@@ -301,16 +301,18 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
           }};
           json(res,200,{duration,segments,broll,transitionSeconds:plan.transitionSeconds,interview,overlays,graphics,cues:info?.episode.cues ?? []}); return;
         }
-        if (action === 'auto-captions' && req.method === 'POST') {
+        if (['auto-captions','scan-section-pauses'].includes(action) && req.method === 'POST') {
           const {source,words} = await body(req);
-          check(['camera','voice'].includes(source) && Number.isInteger(words) && words>=1 && words<=12,'Choose an audio source and 1–12 words.');
+          const pauses = action === 'scan-section-pauses';
+          check(['camera','voice'].includes(source) && (pauses || Number.isInteger(words) && words>=1 && words<=12),'Choose an audio source and 1–12 words.');
           const edit=prepareTimeline(await loadProject(id),studio.data);
           check(!analysis,'Another transcription or scan is in progress.');
           const controller=analysis=new AbortController();
           res.once('close',()=>controller.abort());
           try {
-            const cues=await generateCaptions(edit,location(id),source==='voice',words,controller.signal);
-            json(res,200,{cues});
+            const result = pauses ? await scanSpeechPauses(edit,location(id),source==='voice',controller.signal)
+              : {cues:await generateCaptions(edit,location(id),source==='voice',words,controller.signal)};
+            json(res,200,result);
           } finally { analysis=null; }
           return;
         }
@@ -442,6 +444,8 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         }
       }
       const staticFiles = {
+        '/sections.mjs':['../lib/sections.mjs','text/javascript'],
+        '/section-editor.js':['section-editor.js','text/javascript'],
         '/zoom.mjs':['../lib/zoom.mjs','text/javascript'],
         '/zoom-editor.js':['zoom-editor.js','text/javascript'],
         '/captions.mjs':['../lib/captions.mjs','text/javascript'],
