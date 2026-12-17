@@ -219,7 +219,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         check(a, 'Asset not found.');
         await serveFile(req, res, join(studio.dir, a.id), ['logos','backgrounds'].includes(a.type) ? 'image/png' : types[extname(a.name).toLowerCase()]); return;
       }
-      if (['/api/series/kits','/api/series/campaigns'].includes(pathname) && req.method === 'POST') {
+      if (['/api/series/kits','/api/series/campaigns','/api/series/layouts'].includes(pathname) && req.method === 'POST') {
         json(res, 200, await studio.save(pathname.split('/').at(-1), await body(req))); return;
       }
       if (pathname === '/api/overlay-preview' && req.method === 'POST') {
@@ -297,7 +297,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
           const {duration,segments,broll,interview,studio:info} = plan;
           const overlays = plan.overlays.map(item=>({...item,longest:overlayWidth(item)}));
           const graphics = info && {brand:info.brand, scenes:info.scenes, episode:{
-            style:info.episode.style, keywords:info.episode.keywords, partnerLogos:info.episode.partnerLogos
+            number:info.episode.number,speaker:info.episode.speaker,role:info.episode.role,cta:info.episode.cta,style:info.episode.style, keywords:info.episode.keywords, partnerLogos:info.episode.partnerLogos
           }};
           json(res,200,{duration,segments,broll,transitionSeconds:plan.transitionSeconds,interview,overlays,graphics,cues:info?.episode.cues ?? []}); return;
         }
@@ -429,8 +429,9 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
           if (['GET', 'HEAD'].includes(req.method) && job.status === 'completed') {
             if (jobRoute[2] === 'video') {
               const label = job.name?.replace(/[^\p{L}\p{N} _-]/gu,'-') || project.name;
-              await serveFile(req,res,join(location(id),'jobs',job.id,'draft.mp4'),'video/mp4',
-                url.searchParams.has('download') ? label+'-'+job.id.slice(0,8)+'.mp4' : undefined);
+              const ext=job.output?.extension==='mov'?'mov':'mp4';
+              await serveFile(req,res,join(location(id),'jobs',job.id,'draft.'+ext),ext==='mov'?'video/quicktime':'video/mp4',
+                url.searchParams.has('download') ? label+'-'+job.id.slice(0,8)+'.'+ext : undefined);
             }
             else if (jobRoute[2] === 'plan') json(res, 200, job.plan);
             else if (jobRoute[2] === 'thumbnail') {
@@ -446,6 +447,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
       const staticFiles = {
         '/sections.mjs':['../lib/sections.mjs','text/javascript'],
         '/section-editor.js':['section-editor.js','text/javascript'],
+        '/canvas-layout.mjs':['../lib/canvas-layout.mjs','text/javascript'], '/layout-editor.js':['layout-editor.js','text/javascript'],
         '/zoom.mjs':['../lib/zoom.mjs','text/javascript'],
         '/zoom-editor.js':['zoom-editor.js','text/javascript'],
         '/captions.mjs':['../lib/captions.mjs','text/javascript'],

@@ -1,3 +1,4 @@
+import {rect} from './canvas-layout.mjs';
 import { introFrame } from './series-intro.mjs';
 
 export function safeZone(w, h, aspect) {
@@ -8,7 +9,7 @@ export function safeZone(w, h, aspect) {
 
 // Reserve one band for the entire lifetime of each overlapping title. Using
 // the configured line limit prevents jumps between short and long phrases.
-export function textZones(width, height, aspect, track, studio, overlays = []) {
+export function textZones(width, height, aspect, track, studio, overlays = [], layout = null) {
   const zones = new Map();
   const scenes = studio?.scenes ?? [];
   const styled = track?.enabled && track.cues.length;
@@ -20,9 +21,12 @@ export function textZones(width, height, aspect, track, studio, overlays = []) {
   const position = styled ? style.position : style.anchors[aspect] || style.position;
   const top = position.startsWith('top');
   const bottom = position.startsWith('bottom');
-  const band = styled ? (style.size*1.22*style.lines + 2*style.padding)*unit : zone.h*0.35;
+  const region=styled && layout?.captionRegion && layout.layers.find(p=>p.id==='lower');
+  if(region && !region.visible)return zones;
+  const bounds=region?rect(region,width,height):zone;
+  const band = region ? bounds.h : styled ? (style.size*1.22*style.lines + 2*style.padding)*unit : zone.h*0.35;
   const gap = (18 + (styled ? style.outline + 3*style.shadow : 0))*unit;
-  const start = zone.y + (zone.h-band)*(top ? 0 : bottom ? 1 : position === 'lower-left' ? .68 : .5);
+  const start = bounds.y + (bounds.h-band)*(top ? 0 : bottom ? 1 : position === 'lower-left' ? .68 : .5);
   const end = start+band;
   const extra = top && styled ? height*(track.overlayOffset ?? 0)/100 : 0;
   const finish = zone.y+zone.h;
@@ -32,11 +36,11 @@ export function textZones(width, height, aspect, track, studio, overlays = []) {
     if (!conflicts.length) continue;
     const template = studio?.brand.templates[item.kind];
     const anchor = template?.anchors[aspect] || template?.position || 'top';
-    const below = top || (!bottom && position !== 'lower-left' && (anchor.startsWith('bottom') || anchor === 'lower-left'));
+    const below = region ? finish-end > start-zone.y : top || (!bottom && position !== 'lower-left' && (anchor.startsWith('bottom') || anchor === 'lower-left'));
     // Cap the extra shift before sacrificing the space needed for a readable title.
     const shift = Math.min(extra, Math.max(0,finish-end-gap-180*unit));
-    const y = below ? end+gap+shift : zone.y;
-    const h = (below ? finish : start-gap)-y;
+    const y = below ? Math.max(zone.y,end+gap+shift) : zone.y;
+    const h = (below ? finish : Math.min(finish,start-gap))-y;
     zones.set(item, { ...zone, y, h, shift });
     if (!styled) for (const cue of conflicts) zones.set(cue,{ ...zone, y:start, h:band });
   }

@@ -1,3 +1,4 @@
+import { checkLayout, dimensions } from './canvas-layout.mjs';
 import { validateSections } from './sections.mjs';
 import { validateZoom } from './zoom.mjs';
 import { fonts, validateDesign, resolveOverlayDesign } from './overlay-design.mjs';
@@ -6,7 +7,7 @@ export const defaults = Object.freeze({
   aspect: 'vertical', quality: 'draft', framing: 'contain', mode: 'join', targetSeconds: 60,
   transition: 'cut', transitionSeconds: 0.4, originalVolume: 1, voiceVolume: 1,
   musicVolume: 0.15, voiceStart: 0, duckMusic: true, musicFade: 1.5,
-  sections: null, endCard: null, zoom: null, broll: null, brollFirst: 0, brollEvery: 0,
+  layout: null, sections: null, endCard: null, zoom: null, broll: null, brollFirst: 0, brollEvery: 0,
   voiceAssetId: null, musicAssetId: null, voiceSequence: null, musicSequence: null, captionsAssetId: null, instructions: '', overlays: null,
 });
 
@@ -61,6 +62,7 @@ export function validateSettings(input = {}) {
       throw new Error('Check the social end card settings.');
     s.endCard = {enabled,seconds,logoId,website,cta,transition,backgroundColor,backgroundId};
   }
+  if (s.layout != null) checkLayout(s.layout);
   if (s.sections != null) s.sections = validateSections(s.sections);
   s.zoom = validateZoom(s.zoom);
   const cuts = s.broll ?? [];
@@ -128,7 +130,8 @@ function overlayLines(text) {
   }
 }
 
-export function outputDimensions({ aspect, quality }) {
+export function outputDimensions({ aspect, quality, layout }) {
+  if (layout) return dimensions(layout,aspect,quality);
   const size = quality === 'final' ? 1080 : aspect === 'portrait' ? 544 : 540;
   return aspect === 'vertical' ? [size, size * 16 / 9] : aspect === 'landscape' ? [size * 16 / 9, size] : aspect === 'portrait' ? [size, size * 1.25] : [size, size];
 }

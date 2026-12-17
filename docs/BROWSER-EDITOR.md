@@ -6,6 +6,8 @@ framing, transitions and volume; then renders a synced MP4 for review/download.
 Everything runs on the computer hosting the editor. No AI or generation API key
 is needed. The original HyperFrames workflows remain available separately.
 
+For footage positioning, DNY layouts and social guides, see the [canvas layout guide](CANVAS-LAYOUT.md).
+
 ## Mac: first launch
 
 Install Node.js 22+ and FFmpeg (which includes ffprobe). With

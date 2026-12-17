@@ -1,3 +1,5 @@
+import { dimensions,paintLayout } from './canvas-layout.mjs';
+import {anchors as zoomAnchors,scaleAt} from './zoom.mjs';
 import { sectionEditor } from './section-editor.js';
 import { zoomEditor } from './zoom-editor.js';
 import { newCaptions, presets, regroup, drawCaptions, anchors, validateCaptions } from './captions.mjs';
@@ -12,7 +14,7 @@ const options=(list,value,esc)=>Object.entries(list).map(([key,name])=>
 const labels=Object.fromEntries(anchors.map(key=>[key,key.replace('-',' ')]));
 const faces=Object.fromEntries(Object.entries(fonts).map(([id,f])=>[id,f.label]));
 let fontLoad;
-function loadFonts() {
+export function loadFonts() {
   return fontLoad ??= Promise.all(Object.entries(fonts).map(async ([id,f])=>{
     const face=new FontFace('series-'+id,'url(/fonts/'+f.file+')');
     document.fonts.add(await face.load());
@@ -21,7 +23,7 @@ function loadFonts() {
 
 // Match the export block and motion clock. Browser glyph metrics can differ
 // slightly from drawtext, especially for legacy system fonts.
-function drawOverlay(ctx,item,zone,time) {
+export function drawOverlay(ctx,item,zone,time) {
   const {width,height}=ctx.canvas, {appearance:a,lines}=item;
   const {fontSize,pad,margin,leading,top,min,max}=overlayBox(item,width,height,item.longest,zone);
   const m=a.motion, ramp=m && Math.min(m.seconds,(item.end-item.start)/3);
@@ -67,7 +69,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
   const check=(key,label,value)=>`<label class="check-label"><input type="checkbox" data-control="${key}" ${value?'checked':''}> ${label}</label>`;
   screen.innerHTML=`<div class="section-heading"><div><h2>Captions, zooms & brand logo</h2>
     <p class="description">Set timing after trimming your footage. Check the words against the finished edit.</p></div>
-    <span class="tag">STEP 04 / CAPTIONS</span></div>
+    <span class="tag">STEP 05 / CAPTIONS</span></div>
     <div class="cap-layout"><div class="cap-tools">
       <section class="panel"><div class="eyebrow">01 / SPEECH</div>
         <div class="cap-actions"><label class="field">Audio source<select id="speech-source"><option value="camera">Camera clips</option><option value="voice">Voiceover sequence</option></select></label>
@@ -117,9 +119,20 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
       <button class="primary" data-cap="render">Generate draft ↗</button>
     </aside></div>`;
   const frame=$('#cap-frame'), canvas=$('canvas'), ctx=canvas.getContext('2d'), video=$('video'), seek=$('#cap-seek');
-  const [w,h]={vertical:[540,960],landscape:[960,540],portrait:[544,680],square:[540,540]}[p.settings.aspect];
+  const layout=p.settings.layout;
+  const [w,h]=layout?dimensions(layout,p.settings.aspect,'draft'):{vertical:[540,960],landscape:[960,540],portrait:[544,680],square:[540,540]}[p.settings.aspect];
   canvas.width=w; canvas.height=h;
   frame.classList.add(p.settings.aspect);
+  let baseCanvas;
+  if(layout){
+    frame.style.aspectRatio=w+' / '+h;
+    baseCanvas=document.createElement('canvas');baseCanvas.width=w;baseCanvas.height=h;
+    frame.insertBefore(baseCanvas,canvas);video.style.visibility='hidden';
+    video.addEventListener('seeked',paint);video.addEventListener('loadeddata',paint);
+    for(const id of [layout.bg.assetId,...layout.layers.map(p=>p.assetId)].filter(Boolean)){
+      const img=new Image();img.onload=()=>{artwork.set(id,img);paint();};img.src='/api/series/assets/'+id;
+    }
+  }
   video.classList.toggle('cover',p.settings.framing==='cover');
   const zoom=zoomEditor({panel:$('#zoom-panel'),p,track,timeline:()=>timeline,preview,changed,esc,seek,cameraLayer:$('.camera-layer')});
   function report(message,error=false) {
@@ -175,14 +188,19 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
     if (!screen.isConnected) return;
     ctx.clearRect(0,0,w,h);
     const time=Number(seek.value), aspect=p.settings.aspect;
+    if(layout){
+      const seg=timeline?.segments.findLast(s=>s.timelineStart<=time),cut=timeline?.broll.find(c=>time>=c.start&&time<c.end);
+      const m=!cut&&p.settings.zoom?.events?.find(e=>time>=e.start&&time<e.end),a=m&&zoomAnchors[m.focus];
+      paintLayout(baseCanvas.getContext('2d'),layout,artwork,video.readyState>=2?video:null,(cut??seg)?.flipHorizontal,m?{x:a[0],y:a[1],scale:scaleAt(m,time)}:null);
+    }
     const studio=timeline?.graphics, overlays=timeline?.overlays ?? [];
-    const zones=textZones(w,h,aspect,track,studio,overlays);
+    const zones=textZones(w,h,aspect,track,studio,overlays,layout);
     if (studio) {
       const scenes=track.enabled && track.cues.length ? studio.scenes.filter(s=>s.kind!=='captions') : studio.scenes;
       const brand=track.logo.id ? {...studio.brand,watermark:'off'} : studio.brand;
       drawStudio(ctx,{...studio,scenes,brand},aspect,time,artwork,false,zones);
     }
-    drawCaptions(ctx,track,aspect,time,image);
+    drawCaptions(ctx,track,aspect,time,image,layout);
     for (const item of overlays) {
       if (time>=item.start && time<item.end) drawOverlay(ctx,item,zones.get(item),time);
     }

@@ -1,3 +1,4 @@
+import {layoutPlates,composeFootage} from './layout-render.mjs';
 import { retimeSrt } from './sections.mjs';
 import { zoomFilter } from './zoom.mjs';
 import { overlayBox, textZones } from './text-layout.mjs';
@@ -40,7 +41,12 @@ export async function probe(file, videoOnly = false) {
   const duration = videoOnly && Number(video?.duration) > 0
     ? Number(video.duration) : Number(data.format.duration ?? video?.duration ?? audio?.duration);
   if (!Number.isFinite(duration) || duration <= 0) throw new Error('The file has no readable duration. Try exporting it as MP4, WAV or MP3.');
-  return { duration, hasVideo: !!video, hasAudio: !!audio, width: video?.width ?? null, height: video?.height ?? null };
+  const rotation=Number(video?.side_data_list?.find(s=>s.rotation!=null)?.rotation ?? video?.tags?.rotate ?? 0);
+  const sideways=Math.abs(Math.round(rotation/90))%2===1;
+  const [sarX,sarY]=String(video?.sample_aspect_ratio??'1:1').split(':').map(Number);
+  const squareWidth=video?Math.max(1,Math.round(video.width*(sarX>0&&sarY>0?sarX/sarY:1))):null;
+  return {duration,hasVideo:!!video,hasAudio:!!audio,width:video?.width??null,height:video?.height??null,
+    displayWidth:sideways?video.height:squareWidth,displayHeight:sideways?squareWidth:video?.height??null};
 }
 
 export async function checkTools() {
@@ -141,12 +147,24 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
   const finite = "aeval='if(isnan(val(ch))+isinf(val(ch)),0,val(ch))':c=same,";
   const normalize = studio?.episode.normalize ? 'loudnorm=I=-18:TP=-2:LRA=9,aresample=48000,' + finite : '';
   const speech = plan.segments.some(segment => assets.get(segment.assetId).hasAudio) ? normalize : '';
+  const layout=plan.settings.layout, alpha=layout?.codec==='mov';
+  const ext=alpha?'mov':'mp4';
+  const encode=alpha?['-c:v','qtrle','-pix_fmt','argb']:['-c:v','libx264','-preset','ultrafast','-crf','20'];
+  if(layout){
+    await layoutPlates(plan,dir,source);
+    // Older asset records predate display dimensions. FFmpeg auto-rotates before
+    // filtering, so use the same upright, square-pixel frame as the browser.
+    for(const id of new Set([...plan.segments,...(plan.broll??[])].map(p=>p.assetId))){
+      const asset=assets.get(id), info=asset.displayWidth?asset:await probe(source(id),true);
+      assets.set(id,{...asset,width:info.displayWidth,height:info.displayHeight});
+    }
+  }
   const count = plan.segments.length;
   for (let i = 0; i < count; i++) {
     const segment = plan.segments[i], asset = assets.get(segment.assetId), d = sec(segment.duration);
     onUpdate({ progress: 0.05 + 0.5 * i / count, stage: `Preparing clip ${i + 1} of ${count}` });
     const args = [...ff, '-protocol_whitelist', 'file,pipe', '-ss', sec(segment.sourceStart), '-i', source(segment.assetId)];
-    if (!asset.hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo');
+    if (!asset.hasAudio) args.push('-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo'+(layout?':d='+sec(asset.duration):''));
     const scale = plan.settings.framing === 'cover'
       ? `scale=${plan.width}:${plan.height}:force_original_aspect_ratio=increase,crop=${plan.width}:${plan.height}`
       : `scale=${plan.width}:${plan.height}:force_original_aspect_ratio=decrease,pad=${plan.width}:${plan.height}:(ow-iw)/2:(oh-ih)/2:color=black`;
@@ -155,19 +173,25 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     const skip = plan.interview?.cuts.map(({a,b}) => `between(n,${a},${b-1})`).join('+');
     const videoCut = skip ? `select='not(${skip})',setpts=N/(30*TB),` : '';
     const audioCut = skip ? `asetnsamples=n=1600:p=1,aselect='not(${skip})',asetpts=N/SR/TB,` : '';
-    const filters = `[0:v]setpts=PTS-STARTPTS,fps=30,${videoCut}${scale}${segment.flipHorizontal ? ',hflip' : ''},setsar=1,settb=AVTB,format=yuv420p[v];` +
+    let contents;
+    if(layout){
+      const graph=['[0:v]setpts=PTS-STARTPTS,fps=30,'+videoCut+'scale='+asset.width+':'+asset.height+',setsar=1,format=rgba[src]'];
+      const {picture}=composeFootage({plan,asset,args,filters:graph,firstInput:asset.hasAudio?1:2,
+        sourceLabel:'[src]',prefix:'lay',dir,duration:segment.duration,flip:segment.flipHorizontal,moves:plan.settings.zoom?.events,offset:segment.timelineStart});
+      contents=graph.join(';')+';'+picture+'format='+(alpha?'argb':'yuv420p')+'[v]';
+    }
+    const filters = (contents ?? `[0:v]setpts=PTS-STARTPTS,fps=30,${videoCut}${scale}${segment.flipHorizontal ? ',hflip' : ''},setsar=1,settb=AVTB,format=yuv420p[v]`) + ';' +
       `[${asset.hasAudio ? '0:a' : '1:a'}]asetpts=PTS-STARTPTS,aresample=48000,${audioCut}aformat=sample_fmts=fltp:channel_layouts=stereo,apad,atrim=duration=${d}[a]`;
-    args.push('-filter_complex', filters, '-map', '[v]', '-map', '[a]', '-t', d, '-c:v', 'libx264', '-preset', 'ultrafast',
-      '-crf', '20', '-threads', '2', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', join(dir, `segment-${i}.mp4`));
+    args.push('-filter_complex', filters, '-map', '[v]', '-map', '[a]', '-t', d, ...encode, '-threads', '2', '-c:a', 'aac', '-b:a', '192k', '-ar', '48000', join(dir, `segment-${i}.${ext}`));
     await run('ffmpeg', args, { signal, timeout: 3600_000 });
   }
-  const assembled = join(dir, 'assembled.mp4');
+  const assembled = join(dir, 'assembled.'+ext);
   onUpdate({ progress: 0.58, stage: plan.transitionSeconds ? 'Applying transitions' : 'Joining clips' });
   if (!plan.transitionSeconds) {
-    await writeFile(join(dir, 'concat.txt'), plan.segments.map((_, i) => `file 'segment-${i}.mp4'`).join('\n'));
+    await writeFile(join(dir, 'concat.txt'), plan.segments.map((_, i) => `file 'segment-${i}.${ext}'`).join('\n'));
     await run('ffmpeg', [...ff, '-f', 'concat', '-safe', '1', '-i', 'concat.txt', '-c', 'copy', assembled], { cwd: dir, signal, timeout: 3600_000 });
   } else {
-    const args = [...ff]; for (let i = 0; i < count; i++) args.push('-i', join(dir, `segment-${i}.mp4`));
+    const args = [...ff]; for (let i = 0; i < count; i++) args.push('-i', join(dir, `segment-${i}.${ext}`));
     const filters = [];
     let length = plan.segments[0].duration;
     for (let i = 1; i < count; i++) {
@@ -177,7 +201,7 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
       length += plan.segments[i].duration - plan.transitionSeconds;
     }
     args.push('-filter_complex', filters.join(';'), '-map', `[v${count - 1}]`, '-map', `[a${count - 1}]`, '-t', sec(plan.duration),
-      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-threads', '2', '-c:a', 'aac', '-ar', '48000', assembled);
+      ...(alpha?encode:['-c:v','libx264','-preset','veryfast','-crf','20']), '-threads', '2', '-c:a', 'aac', '-ar', '48000', assembled);
     await run('ffmpeg', args, { signal, timeout: 7200_000 });
   }
   onUpdate({ progress: 0.78, stage: 'Mixing voiceover and music' });
@@ -218,11 +242,11 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     filters.push(`[${mix}][sfx${i}]amix=inputs=2:duration=first:normalize=0[effect${i}]`);
     mix = 'effect'+i;
   }
-  filters.push(`[${mix}]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,${studio ? finite : ''}atrim=duration=${d}[out]`);
+  filters.push(`[${mix}]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,${studio || layout ? finite : ''}atrim=duration=${d}[out]`);
   // Composite picture only, after transitions and before captions and titles.
   // The original audio graph and edit length never depend on the cutaways.
   let picture = '0:v:0';
-  const moves = plan.settings.zoom?.events ?? [];
+  const moves = layout ? [] : plan.settings.zoom?.events ?? [];
   if (moves.length || plan.broll?.length) {
     // AAC priming can leave the last frame just short of a full tick.
     filters.push(`[0:v]setpts=PTS-STARTPTS,fps=30,tpad=stop_mode=clone:stop=1,trim=end_frame=${Math.round(plan.duration * 30)}[base]`);
@@ -235,6 +259,16 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
       args.push('-threads', '1', '-protocol_whitelist', 'file,pipe', '-ss', sec(cut.sourceStart),
         '-t', sec(cut.duration), '-i', source(cut.assetId));
       const start = Math.round(cut.start * 30), end = Math.round(cut.end * 30);
+      if(layout){
+        const label='br'+i,src='['+label+'src]';
+        const upright=assets.get(cut.assetId);
+        filters.push('['+(input++)+':V:0]setpts=PTS-STARTPTS,fps=30,scale='+upright.width+':'+upright.height+',setsar=1,format=rgba'+src);
+        const cutaway=composeFootage({plan,asset:assets.get(cut.assetId),args,filters,firstInput:input,sourceLabel:src,prefix:label,dir,duration:cut.duration,flip:cut.flipHorizontal});
+        input=cutaway.nextInput;
+        filters.push(cutaway.picture+'trim=end_frame='+(end-start)+',setpts=PTS-STARTPTS,tpad=start='+start+':start_mode=clone[cut'+i+']');
+        filters.push(picture+'[cut'+i+']blend=all_expr=B:enable=\'gte(t,'+sec(start/30)+')*lt(t,'+sec(end/30)+')\'[placed'+i+']');
+        picture='[placed'+i+']';continue;
+      }
       filters.push(`[${input++}:V:0]setpts=PTS-STARTPTS,fps=30:eof_action=pass,scale=${plan.width}:${plan.height}:force_original_aspect_ratio=increase,` +
         `crop=${plan.width}:${plan.height}${cut.flipHorizontal ? ',hflip' : ''},setsar=1,format=yuv420p,setpts=PTS+${start}[cut${i}]`);
       filters.push(`${picture}[cut${i}]overlay=enable='gte(n,${start})*lt(n,${end})'[placed${i}]`);
@@ -262,7 +296,7 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
       filters.push('[0:v]setpts=PTS-STARTPTS[main]');
       picture = '[main]';
     }
-    filters.push(`${picture}[${input++}:v]overlay=repeatlast=1[branded]`);
+    filters.push(`${picture}[${input++}:v]overlay=repeatlast=1${alpha?':format=auto':''}[branded]`);
     picture = '[branded]';
   }
   const videoFilters = [];
@@ -276,7 +310,7 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
   if (plan.overlays?.length) {
     const filters = await run('ffmpeg', ['-hide_banner', '-filters'], { signal });
     if (!/\bdrawtext\b/.test(filters)) throw new Error('Text overlays need FFmpeg with drawtext. On Mac install ffmpeg-full and put its bin folder first on PATH.');
-    const zones = textZones(plan.width, plan.height, plan.settings.aspect, plan.captionTrack, studio, plan.overlays);
+    const zones = textZones(plan.width, plan.height, plan.settings.aspect, plan.captionTrack, studio, plan.overlays,layout);
     for (const [i, item] of plan.overlays.entries()) {
       const itemFilters = await overlayFilters(item, plan, dir, i, true, zones.get(item));
       const window = `:enable='gte(t,${sec(item.start)})*lt(t,${sec(item.end)})'`;
@@ -305,14 +339,14 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     args.push('-loop','1','-framerate','30','-t',String(card.seconds),'-i',file);
     const base = picture === '0:v:0' ? '[0:v]' : picture;
     filters.push(base+'fps=30,tpad=stop_mode=clone:stop=1,trim=end_frame='+storyFrames+',setpts=PTS-STARTPTS,setsar=1[story]');
-    filters.push('['+input+':v]format=yuv420p,setsar=1[card]');
+    filters.push('['+input+':v]format='+(alpha?'argb':'yuv420p')+',setsar=1[card]');
     if (card.transition && card.transition !== 'cut') {
       // Animate during the first half-second of card time using the final source frame.
       filters.push('[story]split[body][tail]');
       filters.push('[tail]trim=start_frame='+ (storyFrames-1) +
         ',loop=loop=16:size=1:start=0,setpts=N/(30*TB),fps=30,settb=1/30[held]');
       filters.push('[card]fps=30,settb=1/30[reveal]');
-      filters.push('[held][reveal]xfade=transition='+card.transition+':duration=0.5:offset=0,format=yuv420p[animatedcard]');
+      filters.push('[held][reveal]xfade=transition='+card.transition+':duration=0.5:offset=0,format='+(alpha?'argb':'yuv420p')+'[animatedcard]');
       filters.push('[body][animatedcard]concat=n=2:v=1:a=0[social]');
     } else {
       filters.push('[story][card]concat=n=2:v=1:a=0[social]');
@@ -322,12 +356,13 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     audio = '[socialaudio]';
   }
   args.push('-filter_complex', filters.join(';'), '-map', picture, '-map', audio);
-  if (picture !== '0:v:0') args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-threads', '2');
+  if (alpha) args.push(...encode,'-threads','2');
+  else if (picture !== '0:v:0') args.push('-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-threads', '2');
   else args.push('-c:v', 'copy');
-  args.push('-c:a', 'aac', '-b:a', '192k', '-t', sec(exportDuration), '-movflags', '+faststart', '-progress', 'pipe:1', join(dir, 'draft.mp4'));
+  args.push('-c:a', 'aac', '-b:a', '192k', '-t', sec(exportDuration), '-movflags', '+faststart', '-progress', 'pipe:1', join(dir, 'draft.'+ext));
   try {
     await run('ffmpeg', args, { cwd: dir, signal, timeout: 7200_000,
-      onProgress: seconds => onUpdate({ progress: Math.min(0.96, 0.83 + 0.13 * seconds / plan.duration), stage: 'Encoding MP4' }) });
+      onProgress: seconds => onUpdate({ progress: Math.min(0.96, 0.83 + 0.13 * seconds / plan.duration), stage: 'Encoding '+ext.toUpperCase() }) });
   } finally {
     if (studio || plan.captionTrack) await rm(layerDir, { recursive:true, force:true });
   }
@@ -335,8 +370,8 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     const file = join(dir,'captions.srt');
     await writeFile(file,retimeSrt(await readFile(file,'utf8'),plan.cleanup.cuts));
   }
-  const output = await probe(join(dir, 'draft.mp4'));
+  const output = await probe(join(dir, 'draft.'+ext));
   if (!output.hasVideo || !output.hasAudio || Math.abs(output.duration - exportDuration) > Math.max(0.2, count / 30 + 0.05)) throw new Error('Output duration or streams did not match the edit plan. Review the source files and try again.');
   await writeFile(join(dir, 'edit-plan.json'), JSON.stringify(plan, null, 2));
-  return { duration: output.duration, width: output.width, height: output.height };
+  return { duration: output.duration, width: output.width, height: output.height, extension:ext };
 }

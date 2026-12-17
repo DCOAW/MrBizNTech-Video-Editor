@@ -1,3 +1,4 @@
+import { rect } from './canvas-layout.mjs';
 // Shared by the browser preview and the offline Canvas renderer.
 import { fonts } from './overlay-design.mjs';
 import { safeZone } from './text-layout.mjs';
@@ -82,16 +83,18 @@ function place(zone,position,w,h) {
   return [zone.x+(zone.w-w)*x,zone.y+(zone.h-h)*y];
 }
 
-export function drawCaptions(ctx,track,aspect,time,image) {
+export function drawCaptions(ctx,track,aspect,time,image,layout) {
   const {width,height}=ctx.canvas, zone=safeZone(width,height,aspect);
   const {style:s,logo:l}=track;
   const cue=track.enabled && track.cues.find(c=>time>=c.start && time<c.end);
   const unit=Math.min(width,height)/1080;
-  if (cue) {
+  const region=layout?.captionRegion && layout.layers.find(p=>p.id==='lower');
+  if (cue && (!region||region.visible)) {
+    const bounds=region?rect(region,width,height):zone;
     ctx.save();
     const words=tokens(cue).map(w=>s.uppercase?w.toUpperCase():w);
     const active=s.highlight ? starts(cue).findLastIndex(t=>t<=time) : -1;
-    const pad=s.padding*unit, max=zone.w-2*pad;
+    const pad=Math.min(s.padding*unit,bounds.w/4,bounds.h/4), max=bounds.w-2*pad;
     let rows, size=s.size*unit, gap;
     do {
       rows=[{parts:[],w:0}];
@@ -106,11 +109,11 @@ export function drawCaptions(ctx,track,aspect,time,image) {
         row.w+=w+(row.parts.length?gap:0);
         row.parts.push({text,i,w});
       }
-      if (rows.length<=s.lines && rows.every(r=>r.w<=max) && rows.length*size*1.22+2*pad<=zone.h) break;
+      if (rows.length<=s.lines && rows.every(r=>r.w<=max) && rows.length*size*1.22+2*pad<=bounds.h) break;
       size*=.94;
     } while(size>.1);
     const w=Math.max(...rows.map(r=>r.w)), line=size*1.22;
-    const [x,y]=place(zone,s.position,w+pad*2,line*rows.length+pad*2);
+    const [x,y]=place(bounds,s.position,w+pad*2,line*rows.length+pad*2);
     ctx.fillStyle=s.background; ctx.globalAlpha=s.opacity/100;
     ctx.fillRect(x,y,w+pad*2,line*rows.length+pad*2);
     ctx.globalAlpha=1; ctx.textBaseline='middle'; ctx.lineJoin='round';

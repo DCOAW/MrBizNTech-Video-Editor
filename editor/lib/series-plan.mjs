@@ -75,6 +75,16 @@ export function validateEpisode(e, store) {
 // Resolve a fresh copy at queue time. Later kit edits never change a queued job.
 export function prepare(p, store) {
   const result = prepareTimeline(p, store);
+  const layout = result.plan.settings.layout;
+  if (layout) {
+    const refs = [[layout.bg.assetId,'backgrounds'],...layout.layers.map(l=>[l.assetId,'logos'])];
+    for (const [id,type] of refs) if (id) {
+      const asset = store.assets.find(a=>a.id===id && a.type===type);
+      check(asset,'Choose an available layout image.');
+      if (!result.snapshot.assets.some(a=>a.id===id)) result.snapshot.assets.push({...asset,shared:true,role:type,storageName:id});
+    }
+    check(layout.bg.type!=='image' || layout.bg.assetId,'Choose a background image in Layout.');
+  }
   const events = result.plan.settings.zoom?.events;
   if (events?.length) {
     checkEvents(events,result.plan);

@@ -8,7 +8,7 @@ import { drawCaptions, starts } from './captions.mjs';
 import { styles } from './series.mjs';
 
 let engine;
-async function canvasEngine() {
+export async function canvasEngine() {
   if (!engine) {
     const canvas = await import('@napi-rs/canvas').catch(() => {
       throw new Error('Install the Series Studio renderer with npm ci --omit=dev and restart.');
@@ -74,7 +74,7 @@ export async function studioTrack(plan, dir, source, signal, onUpdate) {
   const canvas = createCanvas(width, height), ctx = canvas.getContext('2d');
   const images = studio ? await artwork(studio, source) : new Map();
   const track = plan.captionTrack;
-  const zones = textZones(width,height,settings.aspect,track,studio,plan.overlays);
+  const zones = textZones(width,height,settings.aspect,track,studio,plan.overlays,settings.layout);
   const logo = track?.logo.id && await (await canvasEngine()).loadImage(await readFile(source(track.logo.id)));
   const frames = new Set([0]), last = Math.round(duration*30);
   for (const cue of track?.cues ?? []) {
@@ -96,7 +96,7 @@ export async function studioTrack(plan, dir, source, signal, onUpdate) {
     if (i % 20 === 0) onUpdate({ stage: 'Drawing brand layers', progress: 0.78 + 0.05*i/ticks.length });
     if (studio) drawStudio(ctx, studio, settings.aspect, n/30+1e-8, images, false, zones);
     else ctx.clearRect(0,0,width,height);
-    if (track) drawCaptions(ctx,track,settings.aspect,n/30+1e-8,logo);
+    if (track) drawCaptions(ctx,track,settings.aspect,n/30+1e-8,logo,settings.layout);
     const file = 'layer-'+n+'.png';
     await writeFile(join(dir, file), await canvas.encode('png'));
     manifest.push('file '+file, 'option framerate 30', 'duration '+(((ticks[i+1] ?? last)-n)/30).toFixed(8));
