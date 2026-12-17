@@ -25,7 +25,7 @@ export const templateDefaults = Object.fromEntries(Object.keys(names).map((key, 
 export function newKit() {
   return { name: '12 Days of Possibilities', ...palette, primary: 'archivo', secondary: 'barlow', caption: 'sans',
     watermark: 'top-right', markSize: 0.15, markOpacity: 0.85, transition: 'fade', transitionSeconds: 0.4,
-    logos: [], music: [], sounds: [], templates: structuredClone(templateDefaults) };
+    logos: [], logoRoles:{}, music: [], sounds: [], templates: structuredClone(templateDefaults) };
 }
 export function newEpisode(campaignId, number) {
   return { campaignId, number, title: '', style: Object.keys(styles)[0], speaker: '', role: '', script: '', transcript: '',

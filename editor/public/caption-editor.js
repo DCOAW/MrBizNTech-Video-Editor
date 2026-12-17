@@ -1,3 +1,4 @@
+import {drawBrand,ownsCaptions,brandAssets} from './brand-draw.mjs';
 import { dimensions,paintLayout } from './canvas-layout.mjs';
 import {anchors as zoomAnchors,scaleAt} from './zoom.mjs';
 import { sectionEditor } from './section-editor.js';
@@ -55,7 +56,7 @@ export function drawOverlay(ctx,item,zone,time) {
 }
 
 export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,notify,esc,generate}) {
-  const artwork=new Map();
+  const artwork=new Map();let soundCues;
   const track=p.captionTrack ??= newCaptions();
   const card=p.settings.endCard ?? {enabled:false,seconds:4,logoId:'',website:'',cta:''};
   const root='/api/projects/'+p.id;
@@ -89,8 +90,8 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
       <section class="panel"><div class="eyebrow">03 / CAPTION STYLE</div><div id="cap-style"></div></section>
       <section class="panel"><div class="eyebrow">04 / PERSISTENT BRAND LOGO</div>
         <div id="cap-logo"></div>
-        <input type="file" class="file-input" id="logo-file" accept=".png,.svg">
-        <div class="cap-actions">${button('upload','Upload PNG or SVG')}</div>
+        <input type="file" class="file-input" id="logo-file" accept=".png,.webp,.svg">
+        <div class="cap-actions">${button('upload','Upload PNG, WebP or SVG')}</div>
         <p class="field-hint">Saved in the shared brand library. A selected logo replaces the episode watermark for this project and stays visible throughout the video.</p>
       </section>
       <section class="panel"><h3>Social end card</h3>
@@ -103,7 +104,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
           <input type="file" class="file-input" id="background-file" accept=".png,.jpg,.jpeg,.webp">
           ${button('background-upload','Upload background image')}
           <div id="card-logo"></div>
-          <input type="file" class="file-input" id="card-file" accept=".png,.svg">
+          <input type="file" class="file-input" id="card-file" accept=".png,.webp,.svg">
           ${button('card-upload','Upload end card logo')}
           <label class="field">Website text<input data-control="card.website" maxlength="120" placeholder="onanother.world" value="${esc(card.website)}"></label>
           <label class="field">Call to action<input data-control="card.cta" maxlength="140" placeholder="Follow for the next episode" value="${esc(card.cta)}"></label>
@@ -195,12 +196,14 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
     }
     const studio=timeline?.graphics, overlays=timeline?.overlays ?? [];
     const zones=textZones(w,h,aspect,track,studio,overlays,layout);
+    const ownership=ownsCaptions(p.settings.branded,p.episode?.number??studio?.episode.number);
     if (studio) {
-      const scenes=track.enabled && track.cues.length ? studio.scenes.filter(s=>s.kind!=='captions') : studio.scenes;
+      const scenes=ownership||track.enabled && track.cues.length ? studio.scenes.filter(s=>s.kind!=='captions') : studio.scenes;
       const brand=track.logo.id ? {...studio.brand,watermark:'off'} : studio.brand;
       drawStudio(ctx,{...studio,scenes,brand},aspect,time,artwork,false,zones);
     }
-    drawCaptions(ctx,track,aspect,time,image,layout);
+    drawCaptions(ctx,ownership?{...track,enabled:false}:track,aspect,time,image,layout);
+    drawBrand(ctx,p.settings.branded,{layout,time,duration:timeline?.duration??10,episode:p.episode?.number??studio?.episode.number,images:artwork,track,cues:soundCues??studio?.scenes.filter(s=>s.kind==='captions'),aspect});
     for (const item of overlays) {
       if (time>=item.start && time<item.end) drawOverlay(ctx,item,zones.get(item),time);
     }
@@ -385,6 +388,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
   sectionEditor({panel:$('#section-remover'),p,api,saveNow,changed,setBusy,preview,playhead:()=>Number(seek.value),timeline:()=>timeline,
     cues:()=>track.cues.length?track.cues:(timeline?.cues??[]),source:()=>$('#speech-source').value,esc});
   list();styleFields();logoFields();preview();
+  if(p.settings.captionsAssetId)fetch(root+'/assets/'+p.settings.captionsAssetId).then(r=>r.text()).then(parseCaptions).then(cues=>{soundCues=cues;paint();}).catch(()=>{});
   loadFonts().then(paint).catch(fail);
   loadLogo().catch(fail);
   api('/api/series').then(data=>{
@@ -398,7 +402,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
     timeline=result;zoom.draw();seek.max=Math.max(0,result.duration-.001);
     preview(previewTouched ? undefined : track.cues[0]?.start+.02 || 0);
     const studio=result.graphics;
-    if (studio) for (const id of new Set([...studio.brand.logos.slice(0,4),...studio.episode.partnerLogos])) {
+    for (const id of new Set([...brandAssets(p.settings.branded),...(studio?.brand.logos.slice(0,4)??[]),...(studio?.episode.partnerLogos??[])])) {
       const asset=new Image(); asset.src='/api/series/assets/'+id;
       asset.decode().then(()=>{artwork.set(id,asset);paint();}).catch(fail);
     }

@@ -1,3 +1,4 @@
+import {validateBrand} from './brand-layers.mjs';
 import { checkLayout, dimensions } from './canvas-layout.mjs';
 import { validateSections } from './sections.mjs';
 import { validateZoom } from './zoom.mjs';
@@ -7,7 +8,7 @@ export const defaults = Object.freeze({
   aspect: 'vertical', quality: 'draft', framing: 'contain', mode: 'join', targetSeconds: 60,
   transition: 'cut', transitionSeconds: 0.4, originalVolume: 1, voiceVolume: 1,
   musicVolume: 0.15, voiceStart: 0, duckMusic: true, musicFade: 1.5,
-  layout: null, sections: null, endCard: null, zoom: null, broll: null, brollFirst: 0, brollEvery: 0,
+  branded:null, layout: null, sections: null, endCard: null, zoom: null, broll: null, brollFirst: 0, brollEvery: 0,
   voiceAssetId: null, musicAssetId: null, voiceSequence: null, musicSequence: null, captionsAssetId: null, instructions: '', overlays: null,
 });
 
@@ -62,6 +63,7 @@ export function validateSettings(input = {}) {
       throw new Error('Check the social end card settings.');
     s.endCard = {enabled,seconds,logoId,website,cta,transition,backgroundColor,backgroundId};
   }
+  if (s.branded!=null)validateBrand(s.branded);
   if (s.layout != null) checkLayout(s.layout);
   if (s.sections != null) s.sections = validateSections(s.sections);
   s.zoom = validateZoom(s.zoom);

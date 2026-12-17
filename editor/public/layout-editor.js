@@ -1,3 +1,6 @@
+import {parseCaptions} from './series.mjs';
+import {brandEditor} from './brand-editor.js';
+import {drawBrand,ownsCaptions,brandAssets} from './brand-draw.mjs';
 import {newLayout,checkLayout,dimensions,layerNames,guideNames,rect,guideRects,paintLayout} from './canvas-layout.mjs';
 import {backgroundBytes,logoBytes} from './logo.js';
 import {loadFonts,drawOverlay} from './caption-editor.js';
@@ -10,6 +13,7 @@ export function layoutEditor({p,screen,api,saveNow,changed,notify,esc}){
   const $=s=>screen.querySelector(s), settings=p.settings;
   const originalFraming=()=>{const layout=newLayout();layout.video.fit=settings.framing;return layout;};
   let l=settings.layout??originalFraming(), selected='video',tab='Layer',platform='reels',projectInfo,library={assets:[],layouts:[]};
+  let soundCues;
   let drag,activeId,poster,time=0;
   const images=new Map(),root='/api/projects/'+p.id;
   const current=()=>l.layers.find(p=>p.id===selected);
@@ -27,9 +31,12 @@ export function layoutEditor({p,screen,api,saveNow,changed,notify,esc}){
   <div class="lay-work"><section class="panel lay-stage"><div class="lay-bar"><strong>${stageTitle}</strong><span data-dims></span></div>
     <div class="lay-board"><div class="lay-frame"><canvas data-art aria-label="Canvas composition"></canvas><canvas data-guides aria-label="Drag or resize selected layer"></canvas></div></div>
     <label class="lay-clock">Preview time <input data-time type="range" min="0" max="1" step=".033333" value="0"><output>0.00s</output></label>
-    <p class="field-hint" data-preview-status></p></section>
-    <section class="panel lay-tools"><div data-format></div><div class="lay-tabs">${['Layer','Background','Guides'].map(t=>btn('tab-'+t,t)).join('')}</div><div data-inspector></div></section></div>`;
+    <p class="field-hint" data-preview-status></p><p class="brand-warnings" data-brand-warnings role="status" hidden></p><section data-brand-timeline hidden></section></section>
+    <section class="panel lay-tools"><div data-format></div><div class="lay-tabs">${['Layer','Background','Guides','Branded'].map(t=>btn('tab-'+t,t)).join('')}</div><div data-inspector></div></section></div>`;
   const art=$('[data-art]'),ui=$('[data-guides]'),video=document.createElement('video');
+  const duration=()=>projectInfo?.duration??(p.clips.reduce((sum,c)=>sum+c.outSeconds-c.inSeconds,0)||10);
+  const setTime=t=>{time=Math.max(0,Math.min(duration()-1/30,t));$('[data-time]').value=time;$('output').textContent=time.toFixed(2)+'s';seek();};
+  const branded=brandEditor({screen,p,api,changed,esc,notify,refresh:controls,redraw:paint,layout:()=>settings.layout,time:()=>time,duration,library:()=>library,isOpen:()=>tab==='Branded',seek:setTime,canvas:ui});
   let hasFrame=false,frameCallback;
   video.className='lay-source';video.setAttribute('aria-hidden','true');screen.append(video);
   video.muted=true; video.playsInline=true;video.preload='auto';
@@ -52,6 +59,9 @@ export function layoutEditor({p,screen,api,saveNow,changed,notify,esc}){
       +sel('preset','Starting layout',{'':'Choose layout…',dny:'DNY landscape to vertical',compact:'DNY compact advertising',full:'Full canvas',...Object.fromEntries((library.layouts??[]).map(s=>[s.id,s.name]))},'')
       +`<div class="lay-actions">${btn('save','Save as preset')}${btn('reset','Reset layout')}</div>`;
     screen.querySelectorAll('.lay-tabs button').forEach(el=>el.setAttribute('aria-pressed',el.textContent===tab));
+    $('[data-format]').hidden=tab==='Branded';
+    branded.timeline();
+    if(tab==='Branded'){loadAssets();$('[data-inspector]').innerHTML=branded.html();dimensionsLabel();paint();return;}
     const p=current(),v=l.video,g=l.guides[platform],[w,h]=size(),box=rect(p,w,h);
     let html='';
     if(tab==='Layer'){
@@ -68,7 +78,7 @@ export function layoutEditor({p,screen,api,saveNow,changed,notify,esc}){
       }else if(!['top','bottom'].includes(selected)){
         html+=`<label>Layer text<textarea maxlength="200" data-layout="text">${esc(p.text)}</textarea></label>`+swatch('ink','Text color',p.color);
         if(selected==='lower')html+=toggle('captionRegion','Place styled captions in this region',l.captionRegion);
-        if(selected==='logo')html+=sel('logo','Logo asset',assetOptions('logos'),p.assetId)+upload('logos','Upload logo','.png,.svg');
+        if(selected==='logo')html+=sel('logo','Logo asset',assetOptions('logos'),p.assetId)+upload('logos','Upload logo','.png,.webp,.svg');
       }
       html+='</fieldset>'+group(toggle('snap','Snap to guides',l.snap),toggle('centers','Center guides',l.centers),toggle('bands','Section guides',l.bands));
     }else if(tab==='Background'){
@@ -122,18 +132,20 @@ export function layoutEditor({p,screen,api,saveNow,changed,notify,esc}){
     const anchor=move&&anchors[move.focus];
     paintLayout(ctx,l,images,src,(cut??seg??p.clips[0])?.flipHorizontal,move?{x:anchor[0],y:anchor[1],scale:scaleAt(move,time)}:null);
     const studio=projectInfo?.graphics,track=p.captionTrack,overlays=projectInfo?.overlays??[];
+    const ownership=ownsCaptions(settings.branded,p.episode?.number??studio?.episode.number);
     const zones=textZones(w,h,settings.aspect,track,studio,overlays,l);
     if(studio){
       const layer=document.createElement('canvas');layer.width=w;layer.height=h;
       const model={...studio,brand:track?.logo.id?{...studio.brand,watermark:'off'}:studio.brand,
-        scenes:track?.enabled&&track.cues.length?studio.scenes.filter(s=>s.kind!=='captions'):studio.scenes};
+        scenes:ownership||track?.enabled&&track.cues.length?studio.scenes.filter(s=>s.kind!=='captions'):studio.scenes};
       drawStudio(layer.getContext('2d'),model,settings.aspect,time,images,false,zones);ctx.drawImage(layer,0,0);
     }
-    if(track)drawCaptions(ctx,track,settings.aspect,time,images.get(track.logo.id),l);
+    if(track)drawCaptions(ctx,ownership?{...track,enabled:false}:track,settings.aspect,time,images.get(track.logo.id),l);
+    const issues=drawBrand(ctx,settings.branded,{layout:settings.layout,time,duration:duration(),episode:p.episode?.number??studio?.episode.number,images,track,cues:soundCues??studio?.scenes?.filter(s=>s.kind==='captions'),aspect:settings.aspect});
     for(const item of overlays)if(time>=item.start&&time<item.end)drawOverlay(ctx,item,zones.get(item),time);
-    guides();
+    guides(issues);
   }
-  function guides(){
+  function guides(issues){
     const c=ui.getContext('2d'),w=ui.width,h=ui.height;c.clearRect(0,0,w,h);c.save();
     if(l.bands){c.setLineDash([3,5]);c.strokeStyle='#c7d2d399';
       for(const layer of l.layers.filter(p=>p.visible)){const r=rect(layer,w,h);c.strokeRect(r.x,r.y,r.w,r.h);}}
@@ -143,6 +155,8 @@ export function layoutEditor({p,screen,api,saveNow,changed,notify,esc}){
         c.fillRect(0,r.y,r.x,r.h);c.fillRect(r.x+r.w,r.y,w-r.x-r.w,r.h);}
       c.setLineDash(r.type==='crop'?[6,4]:[]);c.strokeStyle=r.type==='crop'?'#62cfc4':'#ffa459';c.strokeRect(r.x,r.y,r.w,r.h);
     }
+    branded.drawGuides(c,w,h,issues);
+    if(tab==='Branded'){c.restore();return;}
     const r=rect(current(),w,h);c.setLineDash([]);c.strokeStyle='#c4f37f';c.lineWidth=2;c.strokeRect(r.x+1,r.y+1,r.w-2,r.h-2);
     if(!current().locked){c.fillStyle='#c4f37f';for(const x of [r.x,r.x+r.w])for(const y of [r.y,r.y+r.h])c.fillRect(x-4,y-4,8,8);}
     c.restore();
@@ -188,7 +202,7 @@ export function layoutEditor({p,screen,api,saveNow,changed,notify,esc}){
     else if(key==='ui'||key==='crop')g[key]=value;
     remember();loadAssets();controls();
   }
-  function loadAssets(){for(const id of [l.bg.assetId,...l.layers.map(p=>p.assetId),p.captionTrack?.logo.id,...(projectInfo?.graphics?.brand.logos??[]),...(projectInfo?.graphics?.episode.partnerLogos??[])])if(id)loadImage(id,'/api/series/assets/'+id);}
+  function loadAssets(){for(const id of [...brandAssets(settings.branded),l.bg.assetId,...l.layers.map(p=>p.assetId),p.captionTrack?.logo.id,...(projectInfo?.graphics?.brand.logos??[]),...(projectInfo?.graphics?.episode.partnerLogos??[])])if(id)loadImage(id,'/api/series/assets/'+id);}
   screen.addEventListener('change',async e=>{
     const el=e.target,key=el.dataset.layout,type=el.dataset.layoutFile;
     if(!key&&!type)return;e.stopPropagation();const old=structuredClone(l),aspect=settings.aspect;
@@ -252,10 +266,11 @@ export function layoutEditor({p,screen,api,saveNow,changed,notify,esc}){
   ui.addEventListener('pointerup',()=>{if(drag){drag=null;remember();controls();}});
   ui.addEventListener('pointercancel',()=>{if(drag){Object.assign(current(),drag.box);drag=null;controls();}});
   $('[data-time]').oninput=e=>{time=Number(e.target.value);$('output').textContent=time.toFixed(2)+'s';seek();};
+  if(settings.captionsAssetId)fetch(root+'/assets/'+settings.captionsAssetId).then(r=>r.text()).then(parseCaptions).then(cues=>{soundCues=cues;paint();}).catch(()=>{});
   loadAssets();controls();seek();loadFonts().then(paint).catch(e=>notify(e.message,true));
   api('/api/series').then(data=>{library=data;if(screen.isConnected)controls();}).catch(e=>notify(e.message,true));
   if(p.clips.length)saveNow().then(()=>api(root+'/caption-timeline',{method:'POST'})).then(info=>{
     if(!screen.isConnected)return;
-    projectInfo=info;$('[data-time]').max=Math.max(0,info.duration-1/30);loadAssets();seek();
+    projectInfo=info;branded.timeline();$('[data-time]').max=Math.max(0,info.duration-1/30);loadAssets();seek();
   }).catch(e=>notify(e.message,true));
 }

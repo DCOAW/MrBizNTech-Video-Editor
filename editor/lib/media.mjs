@@ -1,3 +1,4 @@
+import {ownsCaptions} from './brand-draw.mjs';
 import {layoutPlates,composeFootage} from './layout-render.mjs';
 import { retimeSrt } from './sections.mjs';
 import { zoomFilter } from './zoom.mjs';
@@ -242,7 +243,7 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     filters.push(`[${mix}][sfx${i}]amix=inputs=2:duration=first:normalize=0[effect${i}]`);
     mix = 'effect'+i;
   }
-  filters.push(`[${mix}]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,${studio || layout ? finite : ''}atrim=duration=${d}[out]`);
+  filters.push(`[${mix}]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,${studio || layout || settings.branded?.layers.length ? finite : ''}atrim=duration=${d}[out]`);
   // Composite picture only, after transitions and before captions and titles.
   // The original audio graph and edit length never depend on the cutaways.
   let picture = '0:v:0';
@@ -276,7 +277,7 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     }
   }
   const layerDir = join(dir, 'layers');
-  if (studio || plan.captionTrack) {
+  if (studio || plan.captionTrack || settings.branded?.layers.length) {
     await mkdir(layerDir, { recursive:true });
     try {
       await studioTrack(plan, layerDir, source, signal, onUpdate);
@@ -305,7 +306,7 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
   if (!plan.broll?.length && plan.overlays?.some(item => item.appearance.motion)) videoFilters.push('setpts=PTS-STARTPTS');
   if (plan.captionsAssetId) {
     await copyFile(source(plan.captionsAssetId), join(dir, 'captions.srt'));
-    videoFilters.push('subtitles=captions.srt');
+    if(!ownsCaptions(settings.branded,studio?.episode.number))videoFilters.push('subtitles=captions.srt');
   }
   if (plan.overlays?.length) {
     const filters = await run('ffmpeg', ['-hide_banner', '-filters'], { signal });
@@ -364,7 +365,7 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     await run('ffmpeg', args, { cwd: dir, signal, timeout: 7200_000,
       onProgress: seconds => onUpdate({ progress: Math.min(0.96, 0.83 + 0.13 * seconds / plan.duration), stage: 'Encoding '+ext.toUpperCase() }) });
   } finally {
-    if (studio || plan.captionTrack) await rm(layerDir, { recursive:true, force:true });
+    if (studio || plan.captionTrack || settings.branded?.layers.length) await rm(layerDir, { recursive:true, force:true });
   }
   if (plan.cleanup && (plan.captionTrack?.enabled || plan.interview?.captions || plan.captionsAssetId)) {
     const file = join(dir,'captions.srt');

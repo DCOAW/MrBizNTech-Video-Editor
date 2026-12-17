@@ -83,7 +83,7 @@ function place(zone,position,w,h) {
   return [zone.x+(zone.w-w)*x,zone.y+(zone.h-h)*y];
 }
 
-export function drawCaptions(ctx,track,aspect,time,image,layout) {
+export function drawCaptions(ctx,track,aspect,time,image,layout,alpha=1) {
   const {width,height}=ctx.canvas, zone=safeZone(width,height,aspect);
   const {style:s,logo:l}=track;
   const cue=track.enabled && track.cues.find(c=>time>=c.start && time<c.end);
@@ -114,9 +114,9 @@ export function drawCaptions(ctx,track,aspect,time,image,layout) {
     } while(size>.1);
     const w=Math.max(...rows.map(r=>r.w)), line=size*1.22;
     const [x,y]=place(bounds,s.position,w+pad*2,line*rows.length+pad*2);
-    ctx.fillStyle=s.background; ctx.globalAlpha=s.opacity/100;
+    ctx.fillStyle=s.background; ctx.globalAlpha=alpha*s.opacity/100;
     ctx.fillRect(x,y,w+pad*2,line*rows.length+pad*2);
-    ctx.globalAlpha=1; ctx.textBaseline='middle'; ctx.lineJoin='round';
+    ctx.globalAlpha=alpha; ctx.textBaseline='middle'; ctx.lineJoin='round';
     ctx.strokeStyle='#080808'; ctx.lineWidth=s.outline*2*unit;
     ctx.shadowColor='#000'; ctx.shadowOffsetY=s.shadow*unit; ctx.shadowBlur=s.shadow*unit;
     rows.forEach((row,n)=>{

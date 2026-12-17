@@ -1,3 +1,5 @@
+import {roles} from './brand-layers.mjs';
+import {brandAssets} from './brand-draw.mjs';
 import { cutPlan, survivingWords } from './sections.mjs';
 import { validateCaptions } from './captions.mjs';
 import { interviewEdit, validateInterview } from './interview.mjs';
@@ -42,8 +44,10 @@ export function validateKit(k, assets) {
   for (const type of ['logos', 'music', 'sounds']) {
     check(array(k[type], 40) && k[type].every(id => ref(assets, id, type)), 'Missing local ' + type + ' reference. Import assets in this workspace first.');
   }
+  const roleMap=k.logoRoles??{};
+  check(plain(roleMap)&&Object.keys(roleMap).length<=40&&Object.entries(roleMap).every(([id,role])=>ref(assets,id,'logos')&&roles.includes(role)),'Choose available logos and supported brand roles.');
   validateTemplates(k.templates, false);
-  return Object.fromEntries(Object.keys(newKit()).map(key => [key, k[key]]));
+  return Object.fromEntries(Object.keys(newKit()).map(key => [key, key==='logoRoles'?roleMap:k[key]]));
 }
 
 export function validateEpisode(e, store) {
@@ -75,6 +79,11 @@ export function validateEpisode(e, store) {
 // Resolve a fresh copy at queue time. Later kit edits never change a queued job.
 export function prepare(p, store) {
   const result = prepareTimeline(p, store);
+  for(const id of brandAssets(result.plan.settings.branded)){
+    const asset=store.assets.find(a=>a.id===id&&a.type==='logos');
+    check(asset,'Choose an available branded logo.');
+    if(!result.snapshot.assets.some(a=>a.id===id))result.snapshot.assets.push({...asset,shared:true,role:'logos',storageName:id});
+  }
   const layout = result.plan.settings.layout;
   if (layout) {
     const refs = [[layout.bg.assetId,'backgrounds'],...layout.layers.map(l=>[l.assetId,'logos'])];
