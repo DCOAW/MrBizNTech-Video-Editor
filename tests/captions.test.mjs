@@ -8,7 +8,8 @@ import { createCanvas } from '@napi-rs/canvas';
 import { newCaptions, drawCaptions, presets, groupWords, regroup, validateCaptions, anchors } from '../editor/lib/captions.mjs';
 import { newEpisode, newKit, parseCaptions } from '../editor/lib/series.mjs';
 import { prepare } from '../editor/lib/series-plan.mjs';
-import { speechWav, generateCaptions } from '../editor/lib/caption-audio.mjs';
+import { cutPlan, speechSuggestions, section, retimeSrt } from '../editor/lib/sections.mjs';
+import { speechWav, generateCaptions, scanSpeechPauses } from '../editor/lib/caption-audio.mjs';
 import { textZones, overlayBox, safeZone } from '../editor/lib/text-layout.mjs';
 import { drawStudio } from '../editor/lib/series-draw.mjs';
 import { defaults, planOverlay } from '../editor/lib/plan.mjs';
@@ -317,4 +318,64 @@ test('three motion reveals retain story length and render the chosen end card ba
     assert.ok(coverage[0]<10 && coverage[1]>50 && coverage[1]<coverage[2]-50 && coverage[2]>4000,
       transition+' background coverage '+coverage.join(','));
   }
+});
+
+
+test('section analysis respects word boundaries, keeps the first take, and merges intersecting cuts',()=>{
+  const cues=[
+    {start:0,end:.3,text:'Um!'},
+    {start:.5,end:1.4,text:'Build this',starts:[.5,1]},
+    {start:1.4,end:2.5,text:'with us.'},
+    {start:3,end:4,text:'BUILD this WITH US!'},
+    {start:4,end:5,text:'summary summer'},
+  ];
+  const picks=speechSuggestions(cues);
+  assert.deepEqual(picks.map(({a,b,kind})=>({a,b,kind})),[section(0,.3,'filler'),section(3,4,'repeat')]);
+  assert.deepEqual(speechSuggestions([{start:0,end:2,text:'I um wonder'}]),[]);
+  const {cuts,frames}=cutPlan([...picks,section(.1,.6)],5);
+  assert.deepEqual(cuts,[{a:0,b:18},{a:90,b:120}]);assert.equal(frames,102);
+  assert.throws(()=>cutPlan([section(4,6)],5),/past the edit/);
+  assert.throws(()=>cutPlan([section(0,5)],5),/at least one frame/);
+  assert.match(retimeSrt('1\n00:00:00,000 --> 00:00:03,000\nTwo\nlines',cuts),/00:00:00,000 --> 00:00:02,400\nTwo\nlines/);
+});
+
+test('cleanup removes fully cut words from a styled caption while retaining the editable transcript',()=>{
+  const {p,store}=fixture();
+  p.captionTrack.cues=[{start:.2,end:2,text:'Build um together',starts:[.2,.8,1.2]}];
+  p.settings.sections=[section(.8,1.2,'filler')];
+  assert.deepEqual(prepare(p,store).plan.captionTrack.cues[0],{start:.2,end:2,text:'Build together',starts:[.2,1.2]});
+  assert.equal(p.captionTrack.cues[0].text,'Build um together');
+});
+
+test('section export cuts both streams across clip boundaries and retimes downloadable captions', {skip:!ff}, async t=>{
+  const projectDir=await workspace(t);
+  const {p,store}=fixture();
+  // Green and an 880 Hz tone should disappear along with the middle clip.
+  const mid='mid.mp4';
+  await run('ffmpeg',['-v','error','-f','lavfi','-i','color=lime:s=180x320:r=30:d=1',
+    '-f','lavfi','-i','sine=frequency=880:duration=1','-c:v','libx264','-threads','1','-c:a','aac',join(projectDir,'media',mid)]);
+  p.assets.push({...p.assets[0],id:'middle',duration:1,storageName:mid});
+  p.clips=[{assetId:'clip',inSeconds:0,outSeconds:1},{assetId:'middle',inSeconds:0,outSeconds:1},{assetId:'clip',inSeconds:2,outSeconds:3}];
+  p.settings.sections=[section(.8,1.4),section(1.3,2.1,'repeat')];
+  p.captionTrack.cues=[{start:1,end:2,text:'Repeat'},{start:2.2,end:2.8,text:'Keep'}];
+  const {plan,snapshot}=prepare(p,store);
+  assert.equal(plan.cleanup.frames,51);
+  assert.deepEqual(p.captionTrack.cues[1],{start:2.2,end:2.8,text:'Keep'});
+  const jobId='cleanup';
+  await renderProject({project:snapshot,plan,projectDir,jobId,onUpdate(){}});
+  const file=join(projectDir,'jobs',jobId,'draft.mp4');
+  const video=spawnSync('ffmpeg',['-v','error','-i',file,'-vf','crop=8:8:4:4','-pix_fmt','rgb24','-f','rawvideo','pipe:1']);
+  assert.equal(video.status,0);assert.equal(video.stdout.length,51*8*8*3);
+  assert.ok(!video.stdout.some(v=>v>40),'green middle clip removed');
+  const pcm=spawnSync('ffmpeg',['-v','error','-i',file,'-ar','8000','-ac','1','-f','f32le','pipe:1']).stdout;
+  const power=(t,f)=>{let x=0,y=0;for(let n=0;n<800;n++){
+    const s=pcm.readFloatLE(4*(Math.round(t*8000)+n)), a=2*Math.PI*f*n/8000;
+    x+=s*Math.cos(a);y+=s*Math.sin(a);
+  }return Math.hypot(x,y);};
+  for (const t of [.2,.85,1.2]) assert.ok(power(t,440)>5*power(t,880));
+  const srt=await readFile(join(projectDir,'jobs',jobId,'captions.srt'),'utf8');
+  assert.doesNotMatch(srt,/Repeat/);assert.match(srt,/00:00:00,900 --> 00:00:01,500\nKeep/);
+  const edit=prepare({...p,settings:{...p.settings,sections:[]},assets:p.assets.map(a=>a.id==='middle'?{...a,hasAudio:false}:a)},store);
+  const {silences}=await scanSpeechPauses(edit,projectDir,false);
+  assert.ok(silences.some(s=>Math.abs(s.start-1)<.1 && Math.abs(s.end-2)<.1));
 });

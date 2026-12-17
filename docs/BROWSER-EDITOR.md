@@ -493,3 +493,12 @@ In **Captions → Social end card**, enable **Append an end card**. Select a sha
 Under **Transition to end card**, choose **Cut**, **Slide left**, **Wipe up** or **Circle reveal**. Each animated transition starts when the footage ends and uses the first half-second of the card. The default is a cut.
 
 Use **Background color** for a solid fill, or upload a PNG, JPEG or WebP under 16 MB and select it under **Background image**. Images are centered, cropped to fill the export frame and darkened for text readability. Select **Use solid color** to return to your chosen color.
+
+
+## Remove sections from a draft
+
+Open **Captions → Section remover** after arranging your footage. The preview uses the assembled timeline before these cuts. Type **From** and **To** in seconds or mark each boundary at the playhead, then choose **Remove range**. **Restore** undoes an applied removal.
+
+**Find from captions** suggests fillers and later occurrences of four or more consecutive matching words. It ignores case and punctuation, keeps the earlier take, and uses known word or caption boundaries. Use a manual range for paraphrased retakes. **Transcribe & find** uses local Whisper on the selected camera or voiceover track without replacing your edited captions. **Scan pauses** measures silence in that speech track with FFmpeg, using the selected minimum pause and keeping 0.16 seconds at each edge.
+
+Select the suggestions you want to remove and click **Apply selected**. The next draft removes those intervals from the full picture and mix, including music, B-roll and overlays. Cuts apply before the social end card. Downloaded SRT timings follow the shorter video. Source footage and existing drafts stay available. If you rearrange footage, review the saved ranges against the new timeline.

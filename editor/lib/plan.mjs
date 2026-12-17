@@ -1,3 +1,4 @@
+import { validateSections } from './sections.mjs';
 import { validateZoom } from './zoom.mjs';
 import { fonts, validateDesign, resolveOverlayDesign } from './overlay-design.mjs';
 
@@ -5,7 +6,7 @@ export const defaults = Object.freeze({
   aspect: 'vertical', quality: 'draft', framing: 'contain', mode: 'join', targetSeconds: 60,
   transition: 'cut', transitionSeconds: 0.4, originalVolume: 1, voiceVolume: 1,
   musicVolume: 0.15, voiceStart: 0, duckMusic: true, musicFade: 1.5,
-  endCard: null, zoom: null, broll: null, brollFirst: 0, brollEvery: 0,
+  sections: null, endCard: null, zoom: null, broll: null, brollFirst: 0, brollEvery: 0,
   voiceAssetId: null, musicAssetId: null, voiceSequence: null, musicSequence: null, captionsAssetId: null, instructions: '', overlays: null,
 });
 
@@ -60,6 +61,7 @@ export function validateSettings(input = {}) {
       throw new Error('Check the social end card settings.');
     s.endCard = {enabled,seconds,logoId,website,cta,transition,backgroundColor,backgroundId};
   }
+  if (s.sections != null) s.sections = validateSections(s.sections);
   s.zoom = validateZoom(s.zoom);
   const cuts = s.broll ?? [];
   if (!Array.isArray(cuts) || cuts.length > 40) throw new Error('Add up to 40 B-roll placements.');

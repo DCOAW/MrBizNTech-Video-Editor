@@ -1,3 +1,4 @@
+import { retimeSrt } from './sections.mjs';
 import { zoomFilter } from './zoom.mjs';
 import { overlayBox, textZones } from './text-layout.mjs';
 import { srt } from './interview.mjs';
@@ -288,6 +289,14 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     picture = '[finished]';
   }
   let audio = '[out]';
+  const storyFrames = plan.cleanup?.frames ?? Math.round(plan.duration*30);
+  if (plan.cleanup) {
+    const skip = plan.cleanup.cuts.map(({a,b})=>'between(n,'+a+','+(b-1)+')').join('+');
+    const base = picture === '0:v:0' ? '[0:v]' : picture;
+    filters.push(base+`setpts=PTS-STARTPTS,fps=30,tpad=stop_mode=clone:stop=1,trim=end_frame=${Math.round(plan.duration*30)},select='not(${skip})',setpts=N/(30*TB)[cutvideo]`);
+    filters.push(`[out]aresample=48000,asetnsamples=n=1600:p=1,aselect='not(${skip})',asetpts=N/SR/TB[cutmix]`);
+    picture='[cutvideo]'; audio='[cutmix]';
+  }
   const card = settings.endCard;
   const exportDuration = plan.exportDuration ?? plan.duration;
   if (card?.enabled) {
@@ -295,12 +304,12 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     await writeFile(file, await endCardImage(plan,source(card.logoId),card.backgroundId && source(card.backgroundId)));
     args.push('-loop','1','-framerate','30','-t',String(card.seconds),'-i',file);
     const base = picture === '0:v:0' ? '[0:v]' : picture;
-    filters.push(base+'fps=30,tpad=stop_mode=clone:stop=1,trim=end_frame='+Math.round(plan.duration*30)+',setpts=PTS-STARTPTS,setsar=1[story]');
+    filters.push(base+'fps=30,tpad=stop_mode=clone:stop=1,trim=end_frame='+storyFrames+',setpts=PTS-STARTPTS,setsar=1[story]');
     filters.push('['+input+':v]format=yuv420p,setsar=1[card]');
     if (card.transition && card.transition !== 'cut') {
       // Animate during the first half-second of card time using the final source frame.
       filters.push('[story]split[body][tail]');
-      filters.push('[tail]trim=start_frame='+ (Math.round(plan.duration*30)-1) +
+      filters.push('[tail]trim=start_frame='+ (storyFrames-1) +
         ',loop=loop=16:size=1:start=0,setpts=N/(30*TB),fps=30,settb=1/30[held]');
       filters.push('[card]fps=30,settb=1/30[reveal]');
       filters.push('[held][reveal]xfade=transition='+card.transition+':duration=0.5:offset=0,format=yuv420p[animatedcard]');
@@ -308,7 +317,7 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     } else {
       filters.push('[story][card]concat=n=2:v=1:a=0[social]');
     }
-    filters.push('[out]apad,atrim=duration='+sec(exportDuration)+'[socialaudio]');
+    filters.push(audio+'apad,atrim=duration='+sec(exportDuration)+'[socialaudio]');
     picture = '[social]';
     audio = '[socialaudio]';
   }
@@ -321,6 +330,10 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
       onProgress: seconds => onUpdate({ progress: Math.min(0.96, 0.83 + 0.13 * seconds / plan.duration), stage: 'Encoding MP4' }) });
   } finally {
     if (studio || plan.captionTrack) await rm(layerDir, { recursive:true, force:true });
+  }
+  if (plan.cleanup && (plan.captionTrack?.enabled || plan.interview?.captions || plan.captionsAssetId)) {
+    const file = join(dir,'captions.srt');
+    await writeFile(file,retimeSrt(await readFile(file,'utf8'),plan.cleanup.cuts));
   }
   const output = await probe(join(dir, 'draft.mp4'));
   if (!output.hasVideo || !output.hasAudio || Math.abs(output.duration - exportDuration) > Math.max(0.2, count / 30 + 0.05)) throw new Error('Output duration or streams did not match the edit plan. Review the source files and try again.');

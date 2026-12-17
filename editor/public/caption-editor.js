@@ -1,3 +1,4 @@
+import { sectionEditor } from './section-editor.js';
 import { zoomEditor } from './zoom-editor.js';
 import { newCaptions, presets, regroup, drawCaptions, anchors, validateCaptions } from './captions.mjs';
 import { parseCaptions } from './series.mjs';
@@ -56,6 +57,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
   const track=p.captionTrack ??= newCaptions();
   const card=p.settings.endCard ?? {enabled:false,seconds:4,logoId:'',website:'',cta:''};
   const root='/api/projects/'+p.id;
+  let previewTouched=false;
   let timeline, logos=[], backgrounds=[], image, logoRequest=0, selected=0;
   const $=selector=>screen.querySelector(selector);
   const button=(key,label)=>`<button class="secondary" data-cap="${key}">${label}</button>`;
@@ -76,8 +78,11 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
         ${p.episode || p.interview?.enabled ? button('existing','Use episode or interview text'):''}</div>
         <input type="file" class="file-input" id="sub-file" accept=".srt,.vtt">
         <p role="status" id="cap-status"></p>
-        <div id="cap-list"></div>
+        <div id="cap-list"><div class="cap-actions" data-cap-count></div>
+          <p class="field-hint">Jump to a group by number. Times are in seconds. Move the preview slider to a gap before adding text.</p>
+          <div class="cap-rows"></div></div>
       </section>
+      <section class="panel" id="section-remover"></section>
       <section class="panel" id="zoom-panel"></section>
       <section class="panel"><div class="eyebrow">03 / CAPTION STYLE</div><div id="cap-style"></div></section>
       <section class="panel"><div class="eyebrow">04 / PERSISTENT BRAND LOGO</div>
@@ -157,13 +162,14 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
   }
   function list() {
     zoom.invalidate();
-    $('#cap-list').innerHTML=`<div class="cap-actions"><strong>${track.cues.length} caption groups</strong>${track.cues.length?button('clear','Clear captions'):''}</div>
-      <p class="field-hint">Jump to a group by number. Times are in seconds. Move the preview slider to a gap before adding text.</p>
-      <div class="cap-rows">${track.cues.map((c,i)=>`<article data-row="${i}">
+    const rows=$('.cap-rows'), top=rows.scrollTop;
+    $('[data-cap-count]').innerHTML=`<strong>${track.cues.length} caption groups</strong>${track.cues.length?button('clear','Clear captions'):''}`;
+    rows.innerHTML=track.cues.map((c,i)=>`<article data-row="${i}">
       <div class="cap-actions">${button('jump','▷ '+(i+1))}
       ${['start','end'].map(k=>`<label class="field">${k} (s)<input type="number" min="0" step=".01" data-cue="${k}" value="${Number(c[k].toFixed(3))}"></label>`).join('')}
       <button class="icon-button" data-cap="remove" aria-label="Remove caption ${i+1}">×</button></div>
-      <textarea rows="2" data-cue="text" maxlength="250" aria-label="Caption ${i+1}">${esc(c.text)}</textarea>${button('zoom','＋ Zoom this line')}</article>`).join('')}</div>`;
+      <textarea rows="2" data-cue="text" maxlength="250" aria-label="Caption ${i+1}">${esc(c.text)}</textarea>${button('zoom','＋ Zoom this line')}</article>`).join('');
+    rows.scrollTop=top;
   }
   function paint() {
     if (!screen.isConnected) return;
@@ -195,7 +201,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
   }
   function preview(time) {
     if (!screen.isConnected) return;
-    if (time!=null) seek.value=time;
+    if (time!=null) {seek.value=time;previewTouched=true;}
     const t=Number(seek.value);
     const cut=timeline?.broll.find(b=>t>=b.start && t<b.end);
     const scale=zoom.paint(t,cut);
@@ -269,7 +275,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
         const style=JSON.parse(localStorage.getItem('herk-caption-style'));
         if (!style) throw new Error('Save a style first.');
         validateCaptions({...newCaptions(),style},[]);
-        track.style=style;break;
+        track.style=style;styleFields();paint();changed();return;
       }
       case 'group':
         if (confirmReplace()) replace(regroup(cues,track.style.words));
@@ -282,7 +288,10 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
         const cue={start,end,text:'New caption'};
         cues.push(cue);cues.sort((a,b)=>a.start-b.start);
         selected=cues.indexOf(cue);track.enabled=true;list();styleFields();preview(start+.01);
-        const input=$('[data-row="'+selected+'"] textarea');input.focus();input.select();
+        const input=$('[data-row="'+selected+'"] textarea'), rows=$('.cap-rows');
+        const row=input.closest('article'), offset=row.getBoundingClientRect().top-rows.getBoundingClientRect().top;
+        if (offset<0 || offset+row.offsetHeight>rows.clientHeight) rows.scrollTop+=offset;
+        input.focus({preventScroll:true});input.select();
         changed();return;
       }
       case 'clear': if(!confirm('Clear all styled captions from this project?'))return; cues.length=0;break;
@@ -299,7 +308,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
   screen.addEventListener('input',event=>{
     event.stopPropagation();
     const el=event.target, {control,cue}=el.dataset;
-    if (el===seek || el.id==='cap-guides') {preview();return;}
+    if (el===seek || el.id==='cap-guides') {if (el===seek) previewTouched=true;preview();return;}
     if (cue) {
       zoom.invalidate();
       selected=Number(el.closest('[data-row]').dataset.row);
@@ -355,6 +364,8 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
       }
     }).catch(fail);
   });
+  sectionEditor({panel:$('#section-remover'),p,api,saveNow,changed,setBusy,preview,playhead:()=>Number(seek.value),timeline:()=>timeline,
+    cues:()=>track.cues.length?track.cues:(timeline?.cues??[]),source:()=>$('#speech-source').value,esc});
   list();styleFields();logoFields();preview();
   loadFonts().then(paint).catch(fail);
   loadLogo().catch(fail);
@@ -367,7 +378,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
   if(p.clips.length) saveNow().then(()=>api(root+'/caption-timeline',{method:'POST'})).then(result=>{
     if(!screen.isConnected)return;
     timeline=result;zoom.draw();seek.max=Math.max(0,result.duration-.001);
-    preview(track.cues[0]?.start+.02 || 0);
+    preview(previewTouched ? undefined : track.cues[0]?.start+.02 || 0);
     const studio=result.graphics;
     if (studio) for (const id of new Set([...studio.brand.logos.slice(0,4),...studio.episode.partnerLogos])) {
       const asset=new Image(); asset.src='/api/series/assets/'+id;

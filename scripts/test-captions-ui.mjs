@@ -149,6 +149,25 @@ try {
   assert.equal(await move.locator('[data-zoom="start"]').inputValue(),'0');
   await page.locator('[data-cap="remove"]').first().click();
   assert.equal(await page.locator('[data-cue="text"]').count(),1);
+  const many=Array.from({length:20},(_,i)=>{
+    const stamp=ms=>new Date(ms).toISOString().slice(11,23).replace('.',',');
+    return [i+1,stamp(i*250)+' --> '+stamp(i*250+220),'Caption '+i].join('\n');
+  }).join('\n\n');
+  page.once('dialog',dialog=>dialog.accept());
+  await page.locator('#sub-file').setInputFiles({name:'rows.srt',mimeType:'text/plain',buffer:Buffer.from(many)});
+  const rows=page.locator('.cap-rows'), nearEnd=rows.locator('[data-row="14"] textarea');
+  await nearEnd.fill('Edited in place');
+  const before=await rows.evaluate(el=>el.scrollTop);
+  assert.ok(before>0);
+  await page.waitForFunction(()=>document.querySelector('#save-status').textContent==='All changes saved');
+  assert.equal(await rows.evaluate(el=>el.scrollTop),before);
+  await rows.locator('[data-row="14"] [data-cap="remove"]').click();
+  assert.ok(await rows.evaluate(el=>el.scrollTop)>0);
+  await page.locator('[data-from]').fill('1'); await page.locator('[data-to]').fill('1.5');
+  await click('Remove range');
+  await page.getByText('Applied sections · 1').waitFor();
+  await page.locator('[data-section="undo"]').click();
+  assert.equal(await page.locator('[data-section="undo"]').count(),0);
   assert.deepEqual(errors,[]);
   console.log('Caption Designer UI passed');
 } finally {

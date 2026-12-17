@@ -1,7 +1,8 @@
+import { scanTake } from './interview-scan.mjs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { run } from './media.mjs';
+import { run, probe } from './media.mjs';
 import { groupWords } from './captions.mjs';
 
 // Assemble speech alone on the render clock. Never transcribe music or B-roll.
@@ -48,5 +49,15 @@ export async function generateCaptions(edit,dir,voice,limit,signal) {
     if (!cues.length) throw new Error('No timed speech detected. Check the audio source or import subtitles.');
     if (cues.length>3000) throw new Error('More than 3,000 groups. Increase words per caption or split the edit.');
     return cues;
+  } finally { await rm(cwd,{recursive:true,force:true}); }
+}
+
+export async function scanSpeechPauses(edit,dir,voice,signal) {
+  const cwd=await mkdtemp(join(tmpdir(),'herk-pauses-'));
+  try {
+    const file=join(cwd,'speech.wav');
+    await speechWav(edit,dir,voice,file,signal);
+    const {duration}=await probe(file);
+    return await scanTake(file,Math.min(duration,edit.plan.duration),false,signal);
   } finally { await rm(cwd,{recursive:true,force:true}); }
 }

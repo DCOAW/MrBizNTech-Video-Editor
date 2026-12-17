@@ -1,3 +1,4 @@
+import { cutPlan, survivingWords } from './sections.mjs';
 import { validateCaptions } from './captions.mjs';
 import { interviewEdit, validateInterview } from './interview.mjs';
 import { fonts } from './overlay-design.mjs';
@@ -86,6 +87,12 @@ export function prepare(p, store) {
     result.plan.exportDuration = result.plan.duration + card.seconds;
     result.plan.notes.push('Social end card adds '+card.seconds+' seconds after the edit.');
   }
+  if (result.plan.settings.sections?.length) {
+    const plan = result.plan;
+    plan.cleanup = cutPlan(plan.settings.sections,plan.duration);
+    plan.exportDuration = plan.cleanup.frames/30 + (card?.enabled ? card.seconds : 0);
+    plan.notes.push(plan.cleanup.cuts.length+' section cuts · '+(plan.duration-plan.cleanup.frames/30).toFixed(2)+'s removed.');
+  }
   if (!p.captionTrack) return result;
   const track = validateCaptions(p.captionTrack,store.assets);
   const { plan, snapshot } = result;
@@ -104,7 +111,7 @@ export function prepare(p, store) {
     if (plan.studio) plan.studio.brand.watermark='off';
     plan.notes.push('Persistent logo · '+asset.name+' · '+track.logo.position);
   }
-  plan.captionTrack = structuredClone({...track,enabled:styled,cues:styled?track.cues:[]});
+  plan.captionTrack = structuredClone({...track,enabled:styled,cues:styled && plan.cleanup ? survivingWords(track.cues,plan.cleanup.cuts) : styled?track.cues:[]});
   return result;
 }
 

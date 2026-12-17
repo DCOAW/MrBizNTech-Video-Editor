@@ -342,12 +342,15 @@ async function perform(fn) {
   if (busy) return;
   busy = true;
   const open = [...document.querySelectorAll('details')].map(d=>d.open);
-  const previous = tab;
+  const previous = tab, previousProject = project?.id, scrollY = window.scrollY;
   $('#studio').inert = true;
   try {
     await fn();
     render();
-    if (tab === previous) document.querySelectorAll('details').forEach((d,i)=>{ d.open = !!open[i]; });
+    if (tab === previous) {
+      document.querySelectorAll('details').forEach((d,i)=>{ d.open = !!open[i]; });
+      if (tab === 'Episode' && project?.id === previousProject) window.scrollTo(0,scrollY);
+    }
     else window.scrollTo(0,0);
   } catch (error) { report(error); }
   finally { busy = false; $('#studio').inert = false; }
