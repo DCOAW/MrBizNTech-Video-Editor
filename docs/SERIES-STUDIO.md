@@ -72,6 +72,26 @@ episodes, licensed sound files, or private logos.
    **Thumbnail** draws the current episode title, number, series and brand
    in the selected full-resolution format, even before rendering video.
 
+## Build a branded series intro
+
+In **Brand kit → Template → Series logo intro**, choose **Branded series intro** under **Intro layout**.
+Set the campaign name and collaboration credit on the Campaign tab. For *12 Days of Possibilities*,
+use badge label **DAY**, series length **12**, and website **ONANOTHER.WORLD**. Episode 2 displays
+**DAY 02/12**. The speaker and role come from the episode. An empty website uses the episode CTA.
+The badge, lower third, and footer can each be switched off. Set the intro start and length,
+type scale, colors, motion, stack width and alignment, and the vertical position of the speaker.
+Use **Override for this episode** to customize one episode. Choose **Series logo** for the classic intro.
+
+Preview in **9:16** and turn on **Safe zone**. Green outlines the content area, orange reserves
+space for right-side controls, amber marks a suggested eye line, and the dashed horizontal lines
+show a centered 4:5 crop. These composition guides approximate the references. Instagram layouts
+vary by placement and device. **Preview over a footage still** lets you check a frame from the shoot
+locally. The reference still and guides are preview-only.
+
+The intro uses the existing timed caption track. For bottom Studio captions, the footer sits below
+speech. With styled editor captions, the intro fits in the remaining space. Review other motion
+templates' timings when extending an intro into a title or standalone speaker card.
+
 ## Motion and audio
 
 Choose a template, enable it, then set text, timing, anchor, color, type,

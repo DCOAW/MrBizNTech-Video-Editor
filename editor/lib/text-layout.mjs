@@ -1,3 +1,5 @@
+import { introFrame } from './series-intro.mjs';
+
 export function safeZone(w, h, aspect) {
   const [x, top, bottom] = { vertical: [0.1, 0.12, 0.21], portrait: [0.08, 0.09, 0.15],
     landscape: [0.06, 0.08, 0.1], square: [0.08, 0.08, 0.12] }[aspect];
@@ -37,6 +39,22 @@ export function textZones(width, height, aspect, track, studio, overlays = []) {
     const h = (below ? finish : start-gap)-y;
     zones.set(item, { ...zone, y, h, shift });
     if (!styled) for (const cue of conflicts) zones.set(cue,{ ...zone, y:start, h:band });
+  }
+  // In the stacked intro, divide the bottom Studio caption band between speech
+  // and the website. Styled editor captions keep their explicitly chosen position.
+  const intro = studio?.brand.templates.intro?.seriesIntro;
+  if (!styled && intro) {
+    const frame = introFrame(width,height,aspect,zone);
+    const withFooter = bottom && intro.footer && (intro.website.trim() || studio.episode.cta.trim());
+    for (const scene of scenes.filter(s => s.kind === 'intro' && zones.has(s))) {
+      const capTop = Math.max(start,frame.y), capEnd = Math.min(end,frame.y+frame.h);
+      const footerH = withFooter ? Math.min((capEnd-capTop)*.32,Math.min(width,height)*.08) : 0;
+      const split = capEnd-footerH;
+      if (footerH) zones.get(scene).footer = { y:split, h:footerH };
+      for (const cue of cues.filter(c => c.start < scene.end && c.end > scene.start)) {
+        zones.set(cue,{ ...frame, y:capTop, h:split-capTop-(footerH ? gap : 0) });
+      }
+    }
   }
   return zones;
 }
