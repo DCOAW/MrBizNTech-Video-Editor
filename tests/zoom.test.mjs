@@ -28,7 +28,7 @@ test('priority phrases span caption groups, outrank hooks and respect word timin
   const picks=suggestions(cues,z,timeline);
   assert.equal(picks.length,2);
   assert.equal(picks[0].text,'Imagine new worlds today.');
-  assert.equal(picks[0].time,5.025);
+  assert.equal(picks[0].time,4.5); // Segment-only timestamps bound the whole matching phrase.
   assert.ok(picks[0].reasons.includes('Keyword'));
   assert.ok(picks[1].reasons.includes('Number'));
   assert.deepEqual(suggestions(cues,{...z,events:picks.map(c=>c.move)},timeline),[]);
@@ -137,4 +137,58 @@ test('horizontal flips apply per placement before captions are drawn', {skip:!ff
   project.clips[0].flipHorizontal='false';
   assert.throws(()=>prepare(project,{assets:[]}),/Horizontal flip/);
   assert.throws(()=>validateSettings({broll:[{...cut,flipHorizontal:1}]}),/Horizontal flip/);
+});
+
+test('precision events retain independent clocks, easing, focus, pan, disabling and cut mapping',async()=>{
+  const {precise,cameraAt,shiftMove,ease}=await import('../editor/lib/zoom.mjs');
+  const {editedSeconds,assemblySeconds}=await import('../editor/lib/sections.mjs');
+  const e={...precise(event),peakTime:3,hold:1,initial:101,final:105,x:0,y:1,pan:true,panX:1,panY:0,easeIn:'linear',easeOut:'ease-in'};
+  assert.deepEqual(validateZoom({...initialZoom(),events:[e]}).events,[e]);
+  assert.deepEqual(cameraAt(e,2),{scale:1.01,x:0,y:1});
+  assert.equal(cameraAt(e,3).scale,1.15);assert.equal(cameraAt(e,4).scale,1.15);
+  assert.equal(cameraAt(e,5).scale,1.1375);assert.deepEqual(cameraAt(e,6),{scale:1.05,x:1,y:0});
+  const copy=shiftMove(e,5);assert.equal(copy.peakTime,8);
+  const z={...initialZoom(),events:[e,copy,{...e,enabled:false}]};validateZoom(z);
+  assert.equal(cameraAt(z.events[2],3).scale,1);assert.equal(ease('ease-in-out cubic',.5),.5);
+  for(const invalid of [{x:-.01},{panY:1.1},{peakTime:6},{hold:4},{initial:92},{easeIn:'unknown'}])
+    assert.throws(()=>validateZoom({...z,events:[{...e,...invalid}]}));
+  const cuts=[{a:15,b:30},{a:27,b:45},{a:60,b:75}];assert.equal(editedSeconds(3,cuts),1.5);assert.equal(assemblySeconds(.5,cuts),1.5);assert.equal(assemblySeconds(1.5,cuts),3);
+});
+
+test('encoded off-center pan follows the same frame samples after a clip offset', {skip:!ff.stdout?.includes('perspective')},async()=>{
+  const {precise,cameraAt,zoomFilter}=await import('../editor/lib/zoom.mjs');
+  const e={...precise({start:3,end:5,peak:120,focus:'Center'}),peakTime:3.6,hold:.4,x:.2,y:.4,pan:true,panX:.8,panY:.6,initial:103,final:106,easeIn:'ease-in-out cubic',easeOut:'ease-out'};
+  const w=180,h=100,cmd=spawnSync('ffmpeg',['-v','error','-f','lavfi','-i','color=black:s=180x100:r=30:d=2,drawbox=x=58:y=10:w=8:h=70:color=white:t=fill','-vf',zoomFilter(e,3),'-pix_fmt','gray','-f','rawvideo','pipe:1'],{maxBuffer:2e6});
+  assert.equal(cmd.status,0,cmd.stderr.toString());
+  for(const n of [0,8,18,25,36,50,59]){
+    const view=cameraAt(e,3+n/30),x=58*view.scale+w*view.x*(1-view.scale);
+    const i=(n*h+45)*w,actual=cmd.stdout.subarray(i,i+w).findIndex(v=>v>128);
+    assert.ok(Math.abs(actual-x)<2,'frame '+n+' pixel '+actual+' expected '+x);
+  }
+});
+
+test('section removal compresses a precision zoom and a timed CTA on the same frames', {skip:!ff.stdout?.includes('perspective')},async t=>{
+  const {precise,cameraAt}=await import('../editor/lib/zoom.mjs');
+  const {emptyStudio,newLayer}=await import('../editor/lib/brand-layers.mjs');
+  const {newLayout}=await import('../editor/lib/canvas-layout.mjs');
+  const dir=await mkdtemp(join(tmpdir(),'motion-cuts-'));t.after(()=>rm(dir,{recursive:true,force:true}));
+  await mkdir(join(dir,'media'));
+  await run('ffmpeg',['-v','error','-f','lavfi','-i','color=black:s=180x320:r=30:d=3,drawbox=x=58:y=70:w=8:h=130:color=white:t=fill','-threads','1',join(dir,'media','stripe.mp4')]);
+  const id=crypto.randomUUID(),layout=newLayout(),branded=emptyStudio();
+  layout.custom=[180,320];
+  const cta=newLayer('cta');Object.assign(cta,{text:'',start:1.5,end:2,box:{x:.1,y:.15,w:.5,h:.1}});
+  cta.style.background='#ff0000';cta.style.backgroundOpacity=1;branded.layers.push(cta);
+  const e={...precise({start:1,end:2.5,peak:120,focus:'Center'}),x:.15,y:.5,peakTime:1.7,hold:.25};
+  const props={assets:[{id,role:'video',storageName:'stripe.mp4',duration:3,hasAudio:false}],clips:[{assetId:id,inSeconds:.5,outSeconds:1.5},{assetId:id,inSeconds:1,outSeconds:2.5}],
+    settings:{...defaults,layout,branded,quality:'final',zoom:{...initialZoom(),events:[e]},sections:[{kind:'pause',a:36,b:45}]}};
+  const {plan,snapshot}=prepare(props,{assets:[]});
+  await renderProject({plan,project:snapshot,projectDir:dir,jobId:'short',onUpdate(){}});
+  const rgb=spawnSync('ffmpeg',['-v','error','-i',join(dir,'jobs','short','draft.mp4'),'-an','-pix_fmt','rgb24','-f','rawvideo','pipe:1'],{maxBuffer:16e6});
+  assert.equal(rgb.status,0,rgb.stderr.toString());
+  for(const n of [31,35,36,40,49,50,52,60]){
+    const original=(n+(n>=36?9:0))/30,{scale,x}=cameraAt(e,original),off=n*180*320;
+    const expected=58*scale+x*180*(1-scale),row=rgb.stdout.subarray((off+130*180)*3,(off+131*180)*3);
+    const edge=Math.floor(row.findIndex(v=>v>155)/3);assert.ok(Math.abs(edge-expected)<=2,'framing at cut frame '+n);
+    const red=rgb.stdout[(off+60*180+35)*3];assert.equal(red>170,original>=1.5&&original<2,'CTA at cut frame '+n);
+  }
 });

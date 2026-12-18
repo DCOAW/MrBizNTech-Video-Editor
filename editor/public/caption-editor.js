@@ -1,11 +1,10 @@
 import {captionTools} from './caption-tools.js';
 import {dnyStyle,extraStyle,studioPresets,animations,withIds,editedText,dropTiming,reliable} from './caption-studio.mjs';
-import {drawBrand,ownsCaptions,brandAssets} from './brand-draw.mjs';
+import {drawContent,precisionProject,ownsCaptions,brandAssets} from './brand-draw.mjs';
 import { dimensions,paintLayout } from './canvas-layout.mjs';
-import {anchors as zoomAnchors,scaleAt} from './zoom.mjs';
 import { sectionEditor } from './section-editor.js';
 import { zoomEditor } from './zoom-editor.js';
-import { newCaptions, presets, regroup, drawCaptions, anchors, validateCaptions } from './captions.mjs';
+import { newCaptions, presets, regroup, anchors, validateCaptions } from './captions.mjs';
 import { parseCaptions } from './series.mjs';
 import { fonts } from './overlay-design.mjs';
 import { drawStudio } from './series-draw.mjs';
@@ -127,7 +126,11 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
   const [w,h]=layout?dimensions(layout,p.settings.aspect,'draft'):{vertical:[540,960],landscape:[960,540],portrait:[544,680],square:[540,540]}[p.settings.aspect];
   canvas.width=w; canvas.height=h;
   frame.classList.add(p.settings.aspect);
-  let baseCanvas;
+  const studioPlate=document.createElement('canvas');studioPlate.width=w;studioPlate.height=h;
+  let baseCanvas,decoded=false,frameRequest;
+  function sourceFrame(){
+    return video.readyState>=2&&video.videoWidth&&(decoded||!video.requestVideoFrameCallback)?video:null;
+  }
   if(layout){
     frame.style.aspectRatio=w+' / '+h;
     baseCanvas=document.createElement('canvas');baseCanvas.width=w;baseCanvas.height=h;
@@ -138,7 +141,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
     }
   }
   video.classList.toggle('cover',p.settings.framing==='cover');
-  const zoom=zoomEditor({panel:$('#zoom-panel'),p,track,timeline:()=>timeline,preview,changed,esc,seek,cameraLayer:$('.camera-layer')});
+  const zoom=zoomEditor({panel:$('#zoom-panel'),p,track,timeline:()=>timeline,preview,changed,esc,seek,cameraLayer:$('.camera-layer'),sourceFrame});
   function report(message,error=false) {
     if (!screen.isConnected) return;
     $('#cap-status').textContent=message; $('#cap-status').classList.toggle('error-text',error);
@@ -212,20 +215,22 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
     const time=Number(seek.value), aspect=p.settings.aspect;
     if(layout){
       const seg=timeline?.segments.findLast(s=>s.timelineStart<=time),cut=timeline?.broll.find(c=>time>=c.start&&time<c.end);
-      const m=!cut&&p.settings.zoom?.events?.find(e=>time>=e.start&&time<e.end),a=m&&zoomAnchors[m.focus];
-      paintLayout(baseCanvas.getContext('2d'),layout,artwork,video.readyState>=2?video:null,(cut??seg)?.flipHorizontal,m?{x:a[0],y:a[1],scale:scaleAt(m,time)}:null);
+      const camera=zoom.camera(time,cut);
+      const asset=(cut??seg)?.assetId,poster='source-'+asset;
+      if(asset&&!artwork.has(poster)){artwork.set(poster,null);const img=new Image();img.onload=()=>{artwork.set(poster,img);paint();};img.src=root+'/assets/'+asset+'/thumbnail';}
+      paintLayout(baseCanvas.getContext('2d'),layout,artwork,sourceFrame()??artwork.get(poster),(cut??seg)?.flipHorizontal,camera);
     }
     const studio=timeline?.graphics, overlays=timeline?.overlays ?? [];
     const zones=textZones(w,h,aspect,track,studio,overlays,layout);
     const ownership=ownsCaptions(p.settings.branded,p.episode?.number??studio?.episode.number);
+    if(precisionProject(p.settings))for(const item of overlays)if(time>=item.start&&time<item.end)drawOverlay(ctx,item,zones.get(item),time);
     if (studio) {
       const scenes=ownership||track.enabled && track.cues.length ? studio.scenes.filter(s=>s.kind!=='captions') : studio.scenes;
       const brand=track.logo.id ? {...studio.brand,watermark:'off'} : studio.brand;
-      drawStudio(ctx,{...studio,scenes,brand},aspect,time,artwork,false,zones);
+      drawStudio(studioPlate.getContext('2d'),{...studio,scenes,brand},aspect,time,artwork,false,zones);ctx.drawImage(studioPlate,0,0);
     }
-    drawCaptions(ctx,ownership?{...track,enabled:false}:track,aspect,time,image,layout);
-    drawBrand(ctx,p.settings.branded,{layout,time,duration:timeline?.duration??10,episode:p.episode?.number??studio?.episode.number,images:artwork,track,cues:soundCues??studio?.scenes.filter(s=>s.kind==='captions'),aspect});
-    for (const item of overlays) {
+    drawContent(ctx,p.settings,{layout,time,duration:timeline?.duration??10,episode:p.episode?.number??studio?.episode.number,images:artwork,track,cues:soundCues??studio?.scenes.filter(s=>s.kind==='captions'),aspect},image);
+    if(!precisionProject(p.settings))for (const item of overlays) {
       if (time>=item.start && time<item.end) drawOverlay(ctx,item,zones.get(item),time);
     }
     tools.guides(ctx,time,w,h,overlays,zones);
@@ -256,7 +261,11 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
       let offset=t-segment.timelineStart;
       for (const {a,b} of timeline.interview?.cuts??[]) if (offset>=a/30) offset+=(b-a)/30;
       const src=root+'/assets/'+(cut??segment).assetId;
-      if (video.getAttribute('src')!==src) video.src=src;
+      if(video.getAttribute('src')!==src){
+        if(frameRequest!=null)video.cancelVideoFrameCallback(frameRequest);
+        decoded=false;video.src=src;
+        if(video.requestVideoFrameCallback)frameRequest=video.requestVideoFrameCallback(()=>{decoded=true;paint();zoom.paintFocus();});
+      }
       video.currentTime=Math.max(0,cut ? cut.sourceStart+t-cut.start : segment.sourceStart+offset);
     }
     paint();

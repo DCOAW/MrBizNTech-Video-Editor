@@ -83,6 +83,16 @@ try {
   await move.locator('[data-zoom="peak"]').fill('116');
   await move.locator('[data-zoom="peak"]').blur();
   await page.waitForFunction(()=>document.querySelector('#cap-frame .camera-layer').style.transform==='scale(1.16)');
+  const peakTime=move.locator('[data-zoom="peakTime"]');
+  const newPeak=(Number(await peakTime.inputValue())-.1).toFixed(2);
+  await peakTime.fill(newPeak);await peakTime.blur();
+  assert.equal(Number(await peakTime.inputValue()),Number(newPeak));
+  await move.locator('[data-zoom="enabled"]').uncheck();
+  assert.ok(await page.locator('.motion-block.muted').count());
+  await move.locator('[data-zoom="enabled"]').check();
+  await move.getByRole('button',{name:'Set focus on source'}).click();
+  await page.locator('[data-focus-view]').click({position:{x:40,y:40}});
+  assert.equal(await move.locator('[data-zoom="focus"]').inputValue(),'Custom focus point');
   await control('opacity').fill('90');
   await control('background').fill('#350066');
   await page.locator('#logo-file').setInputFiles({name:'mark.svg',mimeType:'image/svg+xml',
