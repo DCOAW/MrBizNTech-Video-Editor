@@ -151,6 +151,10 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
   const layout=plan.settings.layout, alpha=layout?.codec==='mov';
   const ext=alpha?'mov':'mp4';
   const encode=alpha?['-c:v','qtrle','-pix_fmt','argb']:['-c:v','libx264','-preset','ultrafast','-crf','20'];
+  if(plan.captionTrack?.enabled){
+    const filters=await run('ffmpeg',['-hide_banner','-filters'],{signal});
+    if(!/\boverlay\b/.test(filters))throw Error('Caption compositing requires the FFmpeg overlay filter. Install a full FFmpeg build, put its bin directory first on PATH, and restart the editor.');
+  }
   if(layout){
     await layoutPlates(plan,dir,source);
     // Older asset records predate display dimensions. FFmpeg auto-rotates before

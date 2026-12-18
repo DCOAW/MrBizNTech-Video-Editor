@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import {captionFace,captionRegular} from './lib/caption-face.mjs';
 import { createServer } from 'node:http';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -25,10 +26,10 @@ const types = { '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.mkv': 'video/x
   '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.srt': 'text/plain; charset=utf-8' };
 
 function json(res, status, data) { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); }
-async function body(req) {
+async function body(req,maxBytes=1_000_000) {
   req.setEncoding('utf8');
   let text = '';
-  for await (const chunk of req) { text += chunk; if (Buffer.byteLength(text) > 1_000_000) throw new Error('Request is too large.'); }
+  for await (const chunk of req) { text += chunk; if (Buffer.byteLength(text) > maxBytes) throw new Error('Request is too large.'); }
   try { return JSON.parse(text || '{}'); } catch { throw new Error('Invalid JSON request.'); }
 }
 async function atomic(file, value) {
@@ -267,7 +268,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         }
         if (!action && req.method === 'GET') { json(res, 200, publicProject(await loadProject(id))); return; }
         if (!action && req.method === 'PATCH') {
-          const input = await body(req);
+          const input = await body(req,8_000_000);
           const project = await mutate(id, p => {
             if (input.settings) {
               p.settings = validateSettings(input.settings);
@@ -444,7 +445,10 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
           }
         }
       }
+      if(pathname==='/fonts/caption-regular.ttf'&&['GET','HEAD'].includes(req.method)){await serveFile(req,res,captionRegular,'font/ttf');return;}
+      if(pathname==='/fonts/caption-face.ttf'&&['GET','HEAD'].includes(req.method)){await serveFile(req,res,captionFace,'font/ttf');return;}
       const staticFiles = {
+        '/caption-studio.mjs':['../lib/caption-studio.mjs','text/javascript'], '/caption-tools.js':['caption-tools.js','text/javascript'],
         '/sections.mjs':['../lib/sections.mjs','text/javascript'],
         '/section-editor.js':['section-editor.js','text/javascript'],
         '/brand-editor.js':['brand-editor.js','text/javascript'],

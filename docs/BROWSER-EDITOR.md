@@ -204,18 +204,9 @@ filter. Projects without applied zooms do not require it.
 
 ### Format and preview
 
-Choose one of eight templates or adjust font, size, text and highlight
-colors, uppercase, padding, background color and opacity, outline, shadow,
-alignment and one of nine safe-zone positions. Set background opacity to 0%
-for transparent captions. Type scales with output resolution and shrinks
-to fit the selected line count. **Words per group** applies to generation
-or **Regroup words**. Regrouping can change timing and line breaks.
+Open **Captions → Caption style** to choose a DNY look or a legacy template. Use **Caption bounding box** above the preview to place captions in a canvas section, inside the video frame or at custom coordinates. Select words in a cue and open **Keyword emphasis** to style that phrase. **Highlight spoken word** follows measured word intervals from Whisper. SRT and WebVTT imports retain their supplied cue times.
 
-**Highlight spoken word** follows word starts from Whisper. Imported subtitles
-and manually entered groups divide time evenly between words. Correcting
-spelling preserves word starts. Changing the word count or cue timing
-switches that group to estimated highlights. **Save style** keeps one
-custom style in this browser for reuse with **Use saved style**.
+See the [Caption Studio guide](CAPTION-STUDIO.md) for named presets, timing edits, keyboard focus behavior, section removal and export examples.
 
 ### Keep titles clear of captions
 

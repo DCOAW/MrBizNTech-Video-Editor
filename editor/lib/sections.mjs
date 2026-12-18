@@ -63,11 +63,15 @@ export function survivingWords(cues,cuts) {
     if (covered(c.start,c.end)) return [];
     if (!c.starts) return [c];
     const words=c.text.trim().split(/\s+/);
-    const keep=words.map((text,i)=>({text,start:c.starts[i],end:c.starts[i+1]??c.end}))
+    const keep=words.map((text,i)=>({text,i,start:c.starts[i],end:c.ends?.[i]??c.starts[i+1]??c.end}))
       .filter(w=>!covered(w.start,w.end));
     if (!keep.length) return [];
     if (keep.length===words.length) return [c];
-    return [{...c,start:keep[0].start,end:keep.at(-1).end,
+    const marks=c.marks?.flatMap(m=>{
+      const indices=keep.map((word,i)=>word.i>=m.from&&word.i<m.to?i:-1).filter(i=>i>=0);
+      return indices.length?[{...m,from:indices[0],to:indices.at(-1)+1}]:[];
+    });
+    return [{...c,...(c.ends?{ends:keep.map(w=>w.end)}:{}),...(marks?{marks}:{}),start:keep[0].start,end:keep.at(-1).end,
       text:keep.map(w=>w.text).join(' '),starts:keep.map(w=>w.start)}];
   });
 }
