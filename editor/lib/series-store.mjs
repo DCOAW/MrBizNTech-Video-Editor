@@ -1,3 +1,4 @@
+import {validateBrand} from './brand-layers.mjs';
 import { checkLayout,sizes } from './canvas-layout.mjs';
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -33,6 +34,12 @@ export async function openStudio(dataDir, atomic) {
   }
   function save(kind, input) {
     return write(draft => {
+      if(kind==='brand-groups'){
+        const preset=validateBrand(input.preset);
+        check(preset.groups.length===1&&preset.layers.length&&preset.layers.every(l=>l.group===preset.groups[0].id&&(!l.assetId||draft.assets.some(a=>a.type==='logos'&&a.id===l.assetId))),'Select a group with available logo assets.');
+        const item={id:randomUUID(),name:preset.groups[0].name,preset};
+        (draft.brandGroups??=[]).push(item);return item;
+      }
       if(kind==='layouts'){
         check(typeof input.name==='string' && input.name.trim() && input.name.length<=100 && Object.hasOwn(sizes,input.aspect),'Enter a preset name and valid aspect.');
         const item={id:randomUUID(),name:input.name.trim(),aspect:input.aspect,layout:checkLayout(input.layout)};
@@ -62,7 +69,7 @@ export async function openStudio(dataDir, atomic) {
     const isImage = isLogo || type === 'backgrounds';
     check(name && name.length <= 240 && (isImage || ['music','sounds'].includes(type)), 'Choose a supported library file.');
     const ext = extname(name).toLowerCase();
-    check(isImage ? (isLogo ? ['.svg','.png'] : ['.png','.jpg','.jpeg','.webp']).includes(ext) : ['.mp3','.m4a','.wav','.ogg','.flac','.aac'].includes(ext), 'Unsupported library format.');
+    check(isImage ? (isLogo ? ['.svg','.png','.webp'] : ['.png','.jpg','.jpeg','.webp']).includes(ext) : ['.mp3','.m4a','.wav','.ogg','.flac','.aac'].includes(ext), 'Unsupported library format.');
     const id = randomUUID(), file = join(dir, id);
     try {
       let bytes = 0;

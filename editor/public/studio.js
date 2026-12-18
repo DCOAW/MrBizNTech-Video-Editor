@@ -1,3 +1,4 @@
+import {roles as logoRoles} from './brand-layers.mjs';
 import { logoBytes } from './logo.js';
 import { newEpisode, newKit, resolveBrand, formats, styles, names, palette, parseCaptions,
   motions, easings, positions, compileScenes } from './series.mjs';
@@ -92,8 +93,8 @@ function library(type, label) {
   const logo = type === 'logos';
   return `<details><summary>${label} · ${kit[type].length} selected</summary>
     <p>${logo?'First logo is the watermark. The intro uses the first four. SVG is rasterized locally.':type === 'music'?'Tracks play in the order listed.':'Choose these sounds when placing effects in an episode.'}</p>
-    ${upload(type, 'Upload '+label, logo?'.png,.svg':'.mp3,.wav,.m4a,.aac,.flac,.ogg',true)}
-    ${kit[type].map((id,i) => `<div class="item"><strong>${i+1}. ${esc(asset(id).name)}</strong>${i?button('earlier','Move up',type+':'+i):''}${button('remove-asset','Remove',type+':'+i)}</div>`).join('')}
+    ${upload(type, 'Upload '+label, logo?'.png,.webp,.svg':'.mp3,.wav,.m4a,.aac,.flac,.ogg',true)}
+    ${kit[type].map((id,i) => `<div class="item"><strong>${i+1}. ${esc(asset(id).name)}</strong>${logo?bind(kit.logoRoles??={},id,'Logo role',dictionary(logoRoles)):''}${i?button('earlier','Move up',type+':'+i):''}${button('remove-asset','Remove',type+':'+i)}</div>`).join('')}
     <div class="library">${assetList(type).map(a => `<article>${logo?`<img src="${libraryURL(a.id)}" alt="">`:`<audio controls preload="none" src="${libraryURL(a.id)}"></audio>`}
       <p>${esc(a.name)}</p>${!kit[type].includes(a.id) || type==='music'?button('use','＋ Use',a.id):'<small>In kit</small>'}</article>`).join('')}</div></details>`;
 }
@@ -346,7 +347,7 @@ async function action(act,id) {
     case 'remove': {
       const [key,n] = id.split(':'), arr = (act === 'remove'?episode:kit)[key];
       if (act === 'earlier') [arr[n-1],arr[n]] = [arr[n],arr[n-1]];
-      else arr.splice(Number(n),1);
+      else {const [removed]=arr.splice(Number(n),1);if(act==='remove-asset'&&key==='logos'&&!arr.includes(removed)&&kit.logoRoles)delete kit.logoRoles[removed];}
       break;
     }
     case 'template':

@@ -8,6 +8,8 @@ is needed. The original HyperFrames workflows remain available separately.
 
 For footage positioning, DNY layouts and social guides, see the [canvas layout guide](CANVAS-LAYOUT.md).
 
+To add reusable headers, footers, timed logos, headlines and CTAs, open the [branded content studio guide](BRANDED-CONTENT.md).
+
 ## Mac: first launch
 
 Install Node.js 22+ and FFmpeg (which includes ffprobe). With

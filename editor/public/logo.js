@@ -2,6 +2,7 @@
 // insert uploaded markup into the DOM or serve active SVG from the editor.
 export async function logoBytes(file) {
   if (file.size > 16*1024**2) throw new Error('Logo limit is 16 MB.');
+  if (/\.webp$/i.test(file.name))return backgroundBytes(file);
   if (!/\.svg$/i.test(file.name)) return file;
   const img = new Image(), url = URL.createObjectURL(new Blob([file], { type:'image/svg+xml' }));
   try {

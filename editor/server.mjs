@@ -219,7 +219,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         check(a, 'Asset not found.');
         await serveFile(req, res, join(studio.dir, a.id), ['logos','backgrounds'].includes(a.type) ? 'image/png' : types[extname(a.name).toLowerCase()]); return;
       }
-      if (['/api/series/kits','/api/series/campaigns','/api/series/layouts'].includes(pathname) && req.method === 'POST') {
+      if (['/api/series/kits','/api/series/campaigns','/api/series/layouts','/api/series/brand-groups'].includes(pathname) && req.method === 'POST') {
         json(res, 200, await studio.save(pathname.split('/').at(-1), await body(req))); return;
       }
       if (pathname === '/api/overlay-preview' && req.method === 'POST') {
@@ -447,6 +447,9 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
       const staticFiles = {
         '/sections.mjs':['../lib/sections.mjs','text/javascript'],
         '/section-editor.js':['section-editor.js','text/javascript'],
+        '/brand-editor.js':['brand-editor.js','text/javascript'],
+        '/brand-layers.mjs':['../lib/brand-layers.mjs','text/javascript'],
+        '/brand-draw.mjs':['../lib/brand-draw.mjs','text/javascript'],
         '/canvas-layout.mjs':['../lib/canvas-layout.mjs','text/javascript'], '/layout-editor.js':['layout-editor.js','text/javascript'],
         '/zoom.mjs':['../lib/zoom.mjs','text/javascript'],
         '/zoom-editor.js':['zoom-editor.js','text/javascript'],

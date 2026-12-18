@@ -1,3 +1,5 @@
+import {brandTicks} from './brand-layers.mjs';
+import {drawBrand,ownsCaptions,brandAssets} from './brand-draw.mjs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeFile, readFile } from 'node:fs/promises';
@@ -5,7 +7,7 @@ import { fonts } from './overlay-design.mjs';
 import { textZones } from './text-layout.mjs';
 import { drawStudio } from './series-draw.mjs';
 import { drawCaptions, starts } from './captions.mjs';
-import { styles } from './series.mjs';
+import { styles,parseCaptions } from './series.mjs';
 
 let engine;
 export async function canvasEngine() {
@@ -73,10 +75,15 @@ export async function studioTrack(plan, dir, source, signal, onUpdate) {
   const { createCanvas } = await canvasEngine();
   const canvas = createCanvas(width, height), ctx = canvas.getContext('2d');
   const images = studio ? await artwork(studio, source) : new Map();
-  const track = plan.captionTrack;
+  const track = plan.captionTrack,brand=settings.branded,episode=studio?.episode.number;
+  const owns=ownsCaptions(brand,episode);
+  const model=owns&&studio?{...studio,scenes:studio.scenes.filter(s=>s.kind!=='captions')}:studio;
+  const brandedCues=owns&&plan.captionsAssetId ? parseCaptions(await readFile(source(plan.captionsAssetId),'utf8')) : (studio?.scenes??[]).filter(s=>s.kind==='captions');
+  for(const id of brandAssets(brand))if(!images.has(id))images.set(id,await (await canvasEngine()).loadImage(await readFile(source(id))));
   const zones = textZones(width,height,settings.aspect,track,studio,plan.overlays,settings.layout);
   const logo = track?.logo.id && await (await canvasEngine()).loadImage(await readFile(source(track.logo.id)));
-  const frames = new Set([0]), last = Math.round(duration*30);
+  const frames = new Set([0,...brandTicks(brand,duration,episode)]), last = Math.round(duration*30);
+  for(const cue of owns?brandedCues:[]){frames.add(Math.ceil(cue.start*30-1e-7));frames.add(Math.ceil(cue.end*30-1e-7));}
   for (const cue of track?.cues ?? []) {
     const times = track.style.highlight ? starts(cue) : [];
     for (const time of [cue.start,...times,cue.end]) frames.add(Math.ceil(time*30-1e-7));
@@ -94,9 +101,10 @@ export async function studioTrack(plan, dir, source, signal, onUpdate) {
   for (const [i, n] of ticks.entries()) {
     signal?.throwIfAborted();
     if (i % 20 === 0) onUpdate({ stage: 'Drawing brand layers', progress: 0.78 + 0.05*i/ticks.length });
-    if (studio) drawStudio(ctx, studio, settings.aspect, n/30+1e-8, images, false, zones);
+    if (model) drawStudio(ctx, model, settings.aspect, n/30+1e-8, images, false, zones);
     else ctx.clearRect(0,0,width,height);
-    if (track) drawCaptions(ctx,track,settings.aspect,n/30+1e-8,logo,settings.layout);
+    if (track) drawCaptions(ctx,owns?{...track,enabled:false}:track,settings.aspect,n/30+1e-8,logo,settings.layout);
+    drawBrand(ctx,brand,{layout:settings.layout,time:n/30+1e-8,duration,episode,images,track,cues:brandedCues,aspect:settings.aspect,exporting:true});
     const file = 'layer-'+n+'.png';
     await writeFile(join(dir, file), await canvas.encode('png'));
     manifest.push('file '+file, 'option framerate 30', 'duration '+(((ticks[i+1] ?? last)-n)/30).toFixed(8));
