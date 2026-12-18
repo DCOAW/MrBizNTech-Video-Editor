@@ -215,7 +215,7 @@ async function play(animate) {
     canvas.style.backgroundImage = 'url('+referenceURL+')';
     canvas.style.backgroundSize = 'cover'; canvas.style.backgroundPosition = 'center';
   }
-  fontReady ??= Promise.all(Object.entries(fonts).map(async ([key,f])=>{
+  fontReady ??= Promise.all(Object.entries({...fonts,arial:{file:'caption-face.ttf'},arialRegular:{file:'caption-regular.ttf'}}).map(async ([key,f])=>{
     const face = await new FontFace('series-'+key, 'url(/fonts/'+f.file+')').load();
     document.fonts.add(face);
   }));

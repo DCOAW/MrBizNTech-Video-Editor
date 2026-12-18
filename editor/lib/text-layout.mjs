@@ -1,3 +1,4 @@
+import {captionBox} from './caption-studio.mjs';
 import {rect} from './canvas-layout.mjs';
 import { introFrame } from './series-intro.mjs';
 
@@ -13,7 +14,7 @@ export function textZones(width, height, aspect, track, studio, overlays = [], l
   const zones = new Map();
   const scenes = studio?.scenes ?? [];
   const styled = track?.enabled && track.cues.length;
-  const cues = styled ? track.cues : scenes.filter(s => s.kind === 'captions');
+  const cues = styled ? track.cues.filter(c=>!c.hidden) : scenes.filter(s => s.kind === 'captions');
   if (!cues.length) return zones;
   const zone = safeZone(width, height, aspect);
   const unit = Math.min(width,height)/1080;
@@ -21,8 +22,8 @@ export function textZones(width, height, aspect, track, studio, overlays = [], l
   const position = styled ? style.position : style.anchors[aspect] || style.position;
   const top = position.startsWith('top');
   const bottom = position.startsWith('bottom');
-  const region=styled && layout?.captionRegion && layout.layers.find(p=>p.id==='lower');
-  if(region && !region.visible)return zones;
+  const region=styled && captionBox(track,layout);
+  if(region && region.visible===false)return zones;
   const bounds=region?rect(region,width,height):zone;
   const band = region ? bounds.h : styled ? (style.size*1.22*style.lines + 2*style.padding)*unit : zone.h*0.35;
   const gap = (18 + (styled ? style.outline + 3*style.shadow : 0))*unit;

@@ -1,3 +1,5 @@
+import {captionFrames} from './caption-studio.mjs';
+import {captionFace,captionRegular} from './caption-face.mjs';
 import {brandTicks} from './brand-layers.mjs';
 import {drawBrand,ownsCaptions,brandAssets} from './brand-draw.mjs';
 import { join } from 'node:path';
@@ -6,7 +8,7 @@ import { writeFile, readFile } from 'node:fs/promises';
 import { fonts } from './overlay-design.mjs';
 import { textZones } from './text-layout.mjs';
 import { drawStudio } from './series-draw.mjs';
-import { drawCaptions, starts } from './captions.mjs';
+import { drawCaptions } from './captions.mjs';
 import { styles,parseCaptions } from './series.mjs';
 
 let engine;
@@ -19,6 +21,7 @@ export async function canvasEngine() {
       const path = fileURLToPath(new URL('../fonts/'+font.file, import.meta.url));
       if (!canvas.GlobalFonts.registerFromPath(path, 'series-'+key)) throw new Error('Missing font: '+font.label);
     }
+    if(!canvas.GlobalFonts.registerFromPath(captionRegular,'series-arialRegular')||!canvas.GlobalFonts.registerFromPath(captionFace,'series-arial'))throw Error('Caption font unavailable. Restore editor/caption-fonts from the checkout and restart the editor.');
     engine = canvas;
   }
   return engine;
@@ -84,10 +87,7 @@ export async function studioTrack(plan, dir, source, signal, onUpdate) {
   const logo = track?.logo.id && await (await canvasEngine()).loadImage(await readFile(source(track.logo.id)));
   const frames = new Set([0,...brandTicks(brand,duration,episode)]), last = Math.round(duration*30);
   for(const cue of owns?brandedCues:[]){frames.add(Math.ceil(cue.start*30-1e-7));frames.add(Math.ceil(cue.end*30-1e-7));}
-  for (const cue of track?.cues ?? []) {
-    const times = track.style.highlight ? starts(cue) : [];
-    for (const time of [cue.start,...times,cue.end]) frames.add(Math.ceil(time*30-1e-7));
-  }
+  for(const n of captionFrames(track,duration))frames.add(n);
   for (const scene of studio?.scenes ?? []) {
     const t = studio.brand.templates[scene.kind];
     const ramp = t.motion === 'still' ? 0 : Math.ceil(Math.min(t.speed, (scene.end-scene.start)/3)*30);

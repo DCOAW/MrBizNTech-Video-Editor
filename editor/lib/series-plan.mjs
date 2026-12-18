@@ -137,7 +137,7 @@ export function prepare(p, store) {
     if (plan.studio) plan.studio.brand.watermark='off';
     plan.notes.push('Persistent logo · '+asset.name+' · '+track.logo.position);
   }
-  plan.captionTrack = structuredClone({...track,enabled:styled,cues:styled && plan.cleanup ? survivingWords(track.cues,plan.cleanup.cuts) : styled?track.cues:[]});
+  plan.captionTrack = structuredClone({...track,enabled:styled,cues:styled && plan.cleanup ? survivingWords(track.cues.filter(c=>!c.hidden),plan.cleanup.cuts) : styled?track.cues.filter(c=>!c.hidden):[]});
   return result;
 }
 

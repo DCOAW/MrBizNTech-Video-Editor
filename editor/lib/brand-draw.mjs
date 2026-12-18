@@ -138,7 +138,7 @@ export function drawBrand(ctx,s,{layout,time,duration,episode,images,track,cues=
       if(img)paintSource(ctx,img,fitSource(img.width,img.height,b,'contain'));
     }else if(l.kind==='captions'){
       const cap=track?.enabled?track:{...newCaptions(),enabled:true,cues};
-      drawCaptions(ctx,{...cap,logo:{...cap.logo,id:''}},aspect,time,null,{captionRegion:true,layers:[{...bounds,id:'lower',visible:true}]},ctx.globalAlpha);
+      drawCaptions(ctx,{...cap,logo:{...cap.logo,id:''}},aspect,time,null,cap.placement&&cap.placement!=='inherit'?layout:{captionRegion:true,layers:[{...bounds,id:'lower',visible:true}]},ctx.globalAlpha);
     }else{
       panel(ctx,l,b,u);
       if(textKinds(l)){
