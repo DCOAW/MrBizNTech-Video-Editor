@@ -1,3 +1,4 @@
+import {resolveTopics} from './brand-layers.mjs';
 import {roles} from './brand-layers.mjs';
 import {brandAssets} from './brand-draw.mjs';
 import { cutPlan, survivingWords } from './sections.mjs';
@@ -143,6 +144,7 @@ export function prepare(p, store) {
 
 export function prepareTimeline(p, store) {
   const snapshot = structuredClone({ assets: p.assets, clips: p.clips, settings: p.settings });
+  if(snapshot.settings.branded)snapshot.settings.branded=resolveTopics(snapshot.settings.branded,p.captionTrack?.cues);
   const quick = p.interview?.enabled ? validateInterview(p.interview,p.assets) : null;
   if (!p.episode && !quick) return { plan: buildPlan(snapshot), snapshot };
   const studio = p.episode ? structuredClone(validateEpisode(p.episode, store)) : {

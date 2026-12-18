@@ -80,8 +80,7 @@ export function survivingWords(cues,cuts) {
 // frame intervals used for picture and audio, dropping wholly removed cues.
 export function retimeSrt(input,cuts) {
   const clock=s=>s.split(/[:,.]/).map(Number).reduce((v,n,i)=>i===3?v*1000+n:v*60+n,0);
-  const map=ms=>Math.max(0,Math.round(ms-cuts.reduce((sum,{a,b})=>
-    sum+Math.max(0,Math.min(ms,b*1000/fps)-a*1000/fps),0)));
+  const map=ms=>Math.round(1000*editedSeconds(ms/1000,cuts));
   const stamp=ms=>new Date(ms).toISOString().slice(11,23).replace('.',',');
   const output=[];
   for (const block of input.replace(/^\uFEFF/,'').replace(/\r/g,'').trim().split(/\n[ \t]*\n/)) {
@@ -93,4 +92,22 @@ export function retimeSrt(input,cuts) {
     if (b>a) output.push([output.length+1,stamp(a)+' --> '+stamp(b)+times[3],...lines.slice(index+1)].join('\n'));
   }
   return output.join('\n\n')+'\n';
+}
+
+export function editedSeconds(time,cuts){
+  let removed=0,end=0;
+  for(const {a,b} of [...cuts].sort((a,b)=>a.a-b.a)){
+    removed+=Math.max(0,Math.min(time,b/30)-Math.max(end,a/30));end=Math.max(end,b/30);
+  }
+  return Math.max(0,time-removed);
+}
+// Inverse of editedSeconds at a cut uses the first surviving frame after it.
+export function assemblySeconds(output,cuts){
+  let source=output,end=0;
+  for(const {a,b} of [...cuts].sort((a,b)=>a.a-b.a)){
+    const start=Math.max(end,a/30);
+    if(source+1e-8<start)break;
+    source+=Math.max(0,b/30-start);end=Math.max(end,b/30);
+  }
+  return source;
 }

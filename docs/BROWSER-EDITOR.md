@@ -152,13 +152,15 @@ the caption times to match the new edit.
 
 ### Transcript zooms
 
+See [Precision Camera Motion and Timeline Studio](MOTION-STUDIO.md) for keyframes, pan, editable topic links and overlay animation previews.
+
 1. Finish trims, cutaways and transitions. Open **Captions** and generate a
    transcript, import SRT or WebVTT, or add timed lines. **Use Sound subtitles**
    copies an existing Sound SRT. If there are no caption groups, Camera motion
    can use timed Street Interview or Series Studio speech directly.
 2. Under **Camera motion**, choose a preset and focus point. Try **Upper center**
    for one speaker or **Upper left** or **Upper right** for an off-center guest.
-   The focus point stays fixed. Check the framing when a guest moves.
+   Enable pan to move the focus over the sequence. Check the framing when a guest moves.
 3. Optionally add priority phrases separated by commas, such as
    `ResetXR, new worlds, real possibilities`. Select **Find best moments**.
    Each suggestion shows its transcript excerpt and the reasons it was chosen.
@@ -173,6 +175,9 @@ the caption times to match the new edit.
 
 | Preset | Peak scale | Minimum spacing | Target duration |
 | --- | --- | --- | --- |
+| Subtle Executive (DNY default) | 110% | 9 s | 4 s |
+| Founder Emphasis | 114% | 8 s | 3 s |
+| High-Impact Social | 118% | 6 s | 2 s |
 | Natural | 108% | 12 s | 5 s |
 | Viral Social | 115% | 5 s | 1.8 s |
 | Founder Authority | 110% | 9 s | 4 s |
@@ -184,15 +189,15 @@ the caption times to match the new edit.
 The editor scores timed speech locally. Priority phrases carry the most weight.
 Other signals include numbers, questions, English emphasis words, the opening
 and pauses. Word timestamps help place the peak. Without them, the editor
-estimates timing within each group. The highest-scoring eligible moments get
+uses the supplied segment bounds. The highest-scoring eligible moments get
 first choice, then results appear in timeline order. Use the suggestions as editorial guidance.
 No transcript is sent to a remote service.
 
 **Timing and limits**
 
 Peak scale ranges from 101% to 130%. Automatic spacing ranges from 3 to 60
-seconds between starts. Manual moves can be closer. Each zoom eases in, holds
-for 20% of its time and returns to 100%. Moves shorten near clip boundaries.
+seconds between starts. Manual moves can be closer. Legacy zooms ease in, hold
+for 20% of their time and return to 100%. Precision sequences have editable peaks, holds, start and end scales, and easing. Moves shorten near clip boundaries.
 Up to 24 non-overlapping moves of at least 0.5 seconds each can be applied.
 They cannot cross clip boundaries, transitions or B-roll. Applied times stay
 fixed when you edit the transcript. Recheck them after changing the cut.

@@ -1,14 +1,13 @@
 import {captionFrames} from './caption-studio.mjs';
 import {captionFace,captionRegular} from './caption-face.mjs';
 import {brandTicks} from './brand-layers.mjs';
-import {drawBrand,ownsCaptions,brandAssets} from './brand-draw.mjs';
+import {drawContent,ownsCaptions,brandAssets} from './brand-draw.mjs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { writeFile, readFile } from 'node:fs/promises';
 import { fonts } from './overlay-design.mjs';
 import { textZones } from './text-layout.mjs';
 import { drawStudio } from './series-draw.mjs';
-import { drawCaptions } from './captions.mjs';
 import { styles,parseCaptions } from './series.mjs';
 
 let engine;
@@ -103,8 +102,7 @@ export async function studioTrack(plan, dir, source, signal, onUpdate) {
     if (i % 20 === 0) onUpdate({ stage: 'Drawing brand layers', progress: 0.78 + 0.05*i/ticks.length });
     if (model) drawStudio(ctx, model, settings.aspect, n/30+1e-8, images, false, zones);
     else ctx.clearRect(0,0,width,height);
-    if (track) drawCaptions(ctx,owns?{...track,enabled:false}:track,settings.aspect,n/30+1e-8,logo,settings.layout);
-    drawBrand(ctx,brand,{layout:settings.layout,time:n/30+1e-8,duration,episode,images,track,cues:brandedCues,aspect:settings.aspect,exporting:true});
+    drawContent(ctx,settings,{layout:settings.layout,time:n/30+1e-8,duration,episode,images,track,cues:brandedCues,aspect:settings.aspect,exporting:true},logo);
     const file = 'layer-'+n+'.png';
     await writeFile(join(dir, file), await canvas.encode('png'));
     manifest.push('file '+file, 'option framerate 30', 'duration '+(((ticks[i+1] ?? last)-n)/30).toFixed(8));
