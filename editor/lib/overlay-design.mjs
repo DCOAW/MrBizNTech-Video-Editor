@@ -1,4 +1,5 @@
 export const fonts = {
+  editorial:{label:'Trajan Pro / EB Garamond Bold',file:'headline-face.otf'},
   sans: { label: 'Liberation Sans Bold', file: 'LiberationSans-Bold.ttf' },
   serif: { label: 'Liberation Serif', file: 'LiberationSerif-Regular.ttf' },
   archivo: { label: 'Archivo Black', file: 'ArchivoBlack-Regular.ttf' },

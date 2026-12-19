@@ -1,3 +1,5 @@
+import {dnyKit,dnyId,initialPresets} from './production.mjs';
+import {validateSpec} from './production-validation.mjs';
 import {validateBrand} from './brand-layers.mjs';
 import { checkLayout,sizes } from './canvas-layout.mjs';
 import { randomUUID } from 'node:crypto';
@@ -20,6 +22,12 @@ export async function openStudio(dataDir, atomic) {
       credit: 'On Another World × MrBizNTech' }], assets: [] };
     await atomic(path, data);
   }
+  if((data.version??1)>2)throw Error('This Series Studio library needs a newer editor.');
+  if(!data.version||data.version<2){
+    if(!data.kits.some(k=>k.id===dnyId))data.kits.push(dnyKit());
+    data.presets=structuredClone(initialPresets);data.version=2;data.kitHistory={};
+    await atomic(path,data);
+  }
   let pending = Promise.resolve();
   function write(fn) {
     const update = pending.catch(() => {}).then(async () => {
@@ -34,6 +42,13 @@ export async function openStudio(dataDir, atomic) {
   }
   function save(kind, input) {
     return write(draft => {
+      if(kind==='presets'){
+        validateSpec(input);const index=draft.presets.findIndex(v=>v.id===input.id);
+        check(!input.id||index>=0,'Unknown production preset.');
+        check(index<0||input.revision===draft.presets[index].revision,'Preset changed in another window. Reload before saving.');
+        const item={...input,id:input.id||randomUUID(),revision:(draft.presets[index]?.revision??0)+1};
+        if(index===-1)draft.presets.push(item);else draft.presets[index]=item;return item;
+      }
       if(kind==='brand-groups'){
         const preset=validateBrand(input.preset);
         check(preset.groups.length===1&&preset.layers.length&&preset.layers.every(l=>l.group===preset.groups[0].id&&(!l.assetId||draft.assets.some(a=>a.type==='logos'&&a.id===l.assetId))),'Select a group with available logo assets.');
@@ -51,12 +66,20 @@ export async function openStudio(dataDir, atomic) {
       check(!input.id || index >= 0, 'Record not found.');
       const id = input.id || randomUUID();
       let item;
-      if (kind === 'kits') item = { ...validateKit(input, draft.assets), id };
+      if (kind === 'kits'){
+        const prev=list[index];
+        check(!prev||!input.revision||prev.revision===input.revision,'Kit changed in another window. Reload before saving.');
+        item={...validateKit(input,draft.assets),id,revision:(prev?.revision??0)+1};
+        if(prev){const h=(draft.kitHistory[id]??=[]);h.push(prev);if(h.length>20)h.shift();}
+      }
       else {
         const { name, credit, kitId } = input;
+        check(index<0||(list[index].revision??0)===(input.revision??0),'Campaign changed in another window. Reload before saving.');
         check(typeof name === 'string' && name.trim() && name.length <= 100 && typeof credit === 'string' &&
           credit.length <= 150 && draft.kits.some(k => k.id === kitId), 'Enter campaign name, credit and kit.');
-        item = { id, name, credit, kitId };
+        const presetId=input.presetId??'';
+        check(!presetId||draft.presets.some(s=>s.id===presetId),'Choose an available production preset.');
+        item={id,name,credit,kitId,presetId,revision:(list[index]?.revision??0)+1,defaults:validateSpec(input.defaults??{},true)};
       }
       if (index >= 0) list[index] = item;
       else list.push(item);

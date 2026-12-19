@@ -1,3 +1,4 @@
+import {validatePreferences} from './production-validation.mjs';
 import {resolveTopics} from './brand-layers.mjs';
 import {roles} from './brand-layers.mjs';
 import {brandAssets} from './brand-draw.mjs';
@@ -48,7 +49,9 @@ export function validateKit(k, assets) {
   const roleMap=k.logoRoles??{};
   check(plain(roleMap)&&Object.keys(roleMap).length<=40&&Object.entries(roleMap).every(([id,role])=>ref(assets,id,'logos')&&roles.includes(role)),'Choose available logos and supported brand roles.');
   validateTemplates(k.templates, false);
-  return Object.fromEntries(Object.keys(newKit()).map(key => [key, key==='logoRoles'?roleMap:k[key]]));
+  const kit=Object.fromEntries(Object.keys(newKit()).map(key => [key, key==='logoRoles'?roleMap:k[key]]));
+  if(k.production)kit.production=validatePreferences(k.production,assets);
+  return kit;
 }
 
 export function validateEpisode(e, store) {
@@ -60,6 +63,7 @@ export function validateEpisode(e, store) {
     if (typeof value === 'string') check(string(e[key], ['script','transcript'].includes(key) ? 200000 : 500), 'Check episode field ' + key);
     if (typeof value === 'boolean') check(typeof e[key] === 'boolean', 'Invalid episode switch.');
   }
+  for(const key of ['topic','hook','takeaway','notes'])check(e[key]===undefined||string(e[key],key==='notes'?8000:400),'Check episode '+key+'.');
   check(plain(e.overrides) && Object.keys(e.overrides).every(k => Object.hasOwn(newKit(), k) && !['templates','name'].includes(k)), 'Invalid brand override.');
   validateTemplates(e.templates, true);
   validateKit(resolveBrand(kit, e), store.assets);
@@ -100,11 +104,16 @@ export function prepare(p, store) {
     checkEvents(events,result.plan);
     result.plan.notes.push(events.length+' camera zooms on primary footage.');
   }
+  const intro=result.plan.settings.introCard;
+  if(intro?.enabled)for(const [id,type] of [[intro.logoId,'logos'],[intro.backgroundId,'backgrounds']])if(id){
+    const a=store.assets.find(a=>a.id===id&&a.type===type);check(a,'Missing intro '+type+' asset.');
+    if(!result.snapshot.assets.some(v=>v.id===id))result.snapshot.assets.push({...a,shared:true,role:type,storageName:id});
+  }
   const card = result.plan.settings.endCard;
   if (card?.enabled) {
     const logo = store.assets.find(asset => asset.type === 'logos' && asset.id === card.logoId);
-    check(logo && card.website.trim() && card.cta.trim(), 'Choose a logo and enter website and CTA text for the social end card.');
-    if (!result.snapshot.assets.some(asset => asset.id === logo.id))
+    check((card.version===2?(!card.logoId||logo):logo && card.website.trim() && card.cta.trim()), 'Choose a logo and enter website and CTA text for the social end card.');
+    if (logo && !result.snapshot.assets.some(asset => asset.id === logo.id))
       result.snapshot.assets.push({...logo,shared:true,role:'logos',storageName:logo.id});
     if (card.backgroundId) {
       const background = store.assets.find(asset => asset.type === 'backgrounds' && asset.id === card.backgroundId);
@@ -147,7 +156,7 @@ export function prepareTimeline(p, store) {
   if(snapshot.settings.branded)snapshot.settings.branded=resolveTopics(snapshot.settings.branded,p.captionTrack?.cues);
   const quick = p.interview?.enabled ? validateInterview(p.interview,p.assets) : null;
   if (!p.episode && !quick) return { plan: buildPlan(snapshot), snapshot };
-  const studio = p.episode ? structuredClone(validateEpisode(p.episode, store)) : {
+  const studio = p.episode ? structuredClone(validateEpisode(p.episode, p.production?{...store,kits:[p.production.kit],campaigns:store.campaigns.map(c=>c.id===p.episode.campaignId?{...c,kitId:p.production.kit.id}:c)}:store)) : {
     brand:newKit(), episode:newEpisode('',1), campaign:{ name:'Street interview', credit:'' }
   };
   let edit;

@@ -9,3 +9,7 @@ function findFace(macName,winName,fallback){
 }
 export const captionFace=findFace('Arial Bold.ttf','arialbd.ttf','Arimo-Bold.ttf');
 export const captionRegular=findFace('Arial.ttf','arial.ttf','Arimo-Regular.ttf');
+
+// Opt in with a local font file whose license permits use in this editor.
+export const trajan=process.env.HERK_TRAJAN_FONT&&existsSync(process.env.HERK_TRAJAN_FONT)?process.env.HERK_TRAJAN_FONT:null;
+export const headlineFace=trajan??fileURLToPath(new URL('../caption-fonts/EBGaramond-Bold.ttf',import.meta.url));
