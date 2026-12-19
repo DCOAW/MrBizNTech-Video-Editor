@@ -98,14 +98,15 @@ function category(text){
   return 'Curiosity';
 }
 function candidate(ref,a,b,cues,visual,confidence){
-  const transcript=remapCues(cues,[{start:a,end:b}]).map(c=>c.text).join(' ');
-  const type=category(transcript),complete=/[.!?]["'”’)]?$/.test(transcript.trim());
+  const clipped=remapCues(cues,[{start:a,end:b}]),transcript=clipped.map(c=>c.text).join(' ');
+  const partial=clipped.some(c=>c.partial);if(partial)confidence=Math.min(confidence,.35);
+  const type=category(transcript),complete=!partial&&/[.!?]["'”’)]?$/.test(transcript.trim());
   const motion=visual.filter(v=>v.time>=a&&v.time<b).reduce((m,v)=>Math.max(m,v.score),0);
   const clarity=transcript?Math.min(.98,.4+confidence*.35+(complete?.18:0)):.65;
   const attention=Math.min(.98,.3+confidence*.22+(type==='Curiosity'?.1:.22)+(complete?.1:0)+motion*.15);
   return {id:hash([ref,a,b]).slice(0,24),ref,start:a,end:b,duration:b-a,transcript,title:transcript?transcript.split(/\s+/).slice(0,10).join(' '):'Visual moment at '+a.toFixed(1)+'s',
     summary:transcript.slice(0,320),category:type,relevance:.7,attention,clarity,emotion:type==='Emotional'?.9:type==='Inspirational'?.75:.3,boundaryConfidence:confidence,
-    motion:transcript?'Quick punch-in':'Static camera',transition:'cut',sound:'none',reason:transcript?(complete?'Complete captioned statement.':'Caption or phrase boundary; review surrounding context.'):'Visual activity detected locally; review the action before cutting.'};
+    motion:transcript?'Quick punch-in':'Static camera',transition:'cut',sound:'none',reason:transcript?(partial?'A subtitle segment is partially cut; verify the actual spoken words and context.':complete?'Complete captioned statement.':'Caption or phrase boundary; review surrounding context.'):'Visual activity detected locally; review the action before cutting.'};
 }
 export function discover(ref,duration,cues,visual,silences,o){
   const start=seconds(frame(o.start)),end=seconds(Math.min(Math.floor(duration*fps+1e-6),frame(o.end??duration)));
@@ -131,9 +132,10 @@ export function discover(ref,duration,cues,visual,silences,o){
   }
   // Candidate windows start on real caption starts, pause endings or visual
   // activity boundaries. A short source without speech still yields hooks.
-  const starts=pts.filter(p=>p.time+o.hookMin<=end+1e-7);
+  const safeSpeechBoundary=t=>!cues.some(c=>t>c.start+1/30&&t<c.end-1/30);
+  const starts=pts.filter(p=>p.time+o.hookMin<=end+1e-7&&safeSpeechBoundary(p.time));
   for(const p of starts){
-    const ends=pts.filter(q=>q.time-p.time>=o.hookMin-1e-7&&q.time-p.time<=o.hookMax+1e-7);
+    const ends=pts.filter(q=>q.time-p.time>=o.hookMin-1e-7&&q.time-p.time<=o.hookMax+1e-7&&safeSpeechBoundary(q.time));
     const q=ends.sort((a,b)=>(b.weight-Math.abs(b.time-p.time-o.hookTarget)/o.hookTarget*.6)-(a.weight-Math.abs(a.time-p.time-o.hookTarget)/o.hookTarget*.6))[0];
     const b=q?.time??seconds(frame(Math.min(end,p.time+o.hookTarget)));
     if(b-p.time>=o.hookMin-1e-7&&b-p.time<=o.hookMax+1e-7)
@@ -215,7 +217,7 @@ export async function analyzeMaster(master,dir,input,signal){
   const cacheDir=join(dir,'smart-cache');await mkdir(cacheDir,{recursive:true});
   // Immutable upload IDs, metadata, config version, and master revision key analysis.
   const providerConfigured=o.provider==='openai'?Boolean(process.env.OPENAI_API_KEY&&process.env.HERK_OPENAI_MODEL):o.provider==='gemini'?Boolean(process.env.GEMINI_API_KEY&&process.env.HERK_GEMINI_MODEL):true;
-  const cacheKey=hash([4,master.id,o,providerConfigured,o.provider==='openai'?process.env.HERK_OPENAI_MODEL:o.provider==='gemini'?process.env.HERK_GEMINI_MODEL:null,await Promise.all(assets.map(async a=>{const s=await stat(sourceOf(a,dir));return [a.id,s.size,s.mtimeMs];}))]);
+  const cacheKey=hash([5,master.id,o,providerConfigured,o.provider==='openai'?process.env.HERK_OPENAI_MODEL:o.provider==='gemini'?process.env.HERK_GEMINI_MODEL:null,await Promise.all(assets.map(async a=>{const s=await stat(sourceOf(a,dir));return [a.id,s.size,s.mtimeMs];}))]);
   const cached=await cacheRead(join(cacheDir,cacheKey+'.json'));if(cached)return cached;
   const visual=new Map();
   const eligible=duration=>o.force||Math.min(duration,o.end??duration)-o.start>o.threshold;
@@ -250,6 +252,6 @@ export async function analyzeMaster(master,dir,input,signal){
     results.push({...result,cues,visual:visual.get(a.id)??[],silences});
   }
   const provider=await externalRank(results,o,signal,warnings);
-  const record={id:cacheKey,masterId:master.id,version:4,options:o,provider,warnings,results,createdAt:new Date().toISOString()};
+  const record={id:cacheKey,masterId:master.id,version:5,options:o,provider,warnings,results,createdAt:new Date().toISOString()};
   await cacheWrite(join(cacheDir,cacheKey+'.json'),record);return record;
 }

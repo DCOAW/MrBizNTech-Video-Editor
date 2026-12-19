@@ -135,7 +135,24 @@ explicit trim protection, actual audio/video rendering with zoom, crossfade and
 licensed synthetic tone, subtitle order, media immutability, standalone clips,
 silent visual content, persistent API approval and a real queued preview.
 Existing tests cover the base editor's DNY layouts, B-roll, captions, overlays,
-zoom, timelines, audio, section removal and export sizes.
+zoom, timelines, audio, section removal and export sizes. The combined suite passed
+75/75; all six Smart tests passed again after tightening partial-speech boundary
+selection. A synthetic 48-second test pattern with invented caption text and
+tone produced five distinct hooks plus a control and three completed 3-second
+preview jobs. The new browser screens were loaded and captured in WebKitGTK;
+no private footage was used. Browser video/audio playback on the user's Mac and
+full interactive cross-browser E2E still require validation.
+
+### Screenshots (synthetic QA fixture)
+
+![Smart Clipper discovery results](images/smart-discovery.jpg)
+
+![Hook generation settings](images/smart-generation.jpg)
+
+![Three rendered opening previews](images/smart-review.jpg)
+
+Caption and score examples in the fixture are illustrative only; they are not
+statements by the user or actual audience performance.
 
 ## Known limits / follow-up before production-ready
 
