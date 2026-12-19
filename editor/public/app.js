@@ -28,10 +28,18 @@ async function saveNow() {
   const overlays = state.project.settings.overlays ?? [];
   const invalid = overlays.findIndex(({ text }) => text.split(/\r\n|[\n\r\u2028\u2029]/).length > 3 || [...text].length > 140);
   if (invalid >= 0) throw new Error(`Overlay ${invalid + 1} exceeds the limit. Use up to 3 lines and 140 characters total.`);
-  const payload = JSON.stringify({ captionTrack:state.project.captionTrack, interview:state.project.interview, clips: state.project.clips, settings: { ...state.project.settings, overlays: overlays.filter(item => item.text.trim()) } });
+  const payload = JSON.stringify({ productionRevision:state.project.production?.revision, captionTrack:state.project.captionTrack, interview:state.project.interview, clips: state.project.clips, settings: { ...state.project.settings, overlays: overlays.filter(item => item.text.trim()) } });
   $('#save-status').textContent = 'Saving…';
   saveChain = saveChain.catch(() => {}).then(() => api(`/api/projects/${id}`, { method: 'PATCH', body: payload }));
-  try { await saveChain; }
+  try {
+    const saved=await saveChain;
+    if(saved.production && state.project?.id===id && revision===state.revision){
+      if(state.project.production?.active!==saved.production.active){
+        state.project.settings=saved.settings;state.project.captionTrack=saved.captionTrack;
+      }
+      state.project.production=saved.production;
+    }
+  }
   catch (error) {
     if (state.project?.id === id && revision === state.revision) $('#save-status').textContent = 'Unsaved changes';
     throw error;
@@ -566,6 +574,10 @@ async function boot() {
   const status = await api('/api/status'); Object.assign(state, { token: status.token, tools: status.tools, maxUploadBytes: status.maxUploadBytes });
   if (!status.tools.ffmpeg.ok || !status.tools.ffprobe.ok) { $('#system-notice').hidden = false; $('#system-notice').textContent = 'Rendering needs FFmpeg and ffprobe. On your Mac, run “brew install ffmpeg” in Terminal, then restart this editor. You can still create projects and adjust settings.'; }
   await refreshProjects(); const id = new URLSearchParams(location.search).get('project') || localStorage.getItem('mrbizntech-project');
-  if (id && state.projects.some(p => p.id === id)) await openProject(id); else render();
+  if (id && state.projects.some(p => p.id === id)) {
+    const initialStep=new URLSearchParams(location.search).get('step');
+    await openProject(id);
+    if(initialStep==='5'){state.step=5;render();}
+  }else render();
 }
 boot().catch(error => { $('#main').innerHTML = `<div class="panel"><h2>The workspace could not load.</h2><p class="error-text">${escape(error.message)}</p><p class="muted">Check the editor terminal, then refresh this page.</p></div>`; });

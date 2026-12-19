@@ -502,3 +502,5 @@ Open **Captions → Section remover** after arranging your footage. The preview 
 **Find from captions** suggests fillers and later occurrences of four or more consecutive matching words. It ignores case and punctuation, keeps the earlier take, and uses known word or caption boundaries. Use a manual range for paraphrased retakes. **Transcribe & find** uses local Whisper on the selected camera or voiceover track without replacing your edited captions. **Scan pauses** measures silence in that speech track with FFmpeg, using the selected minimum pause and keeping 0.16 seconds at each edge.
 
 Select the suggestions you want to remove and click **Apply selected**. The next draft removes those intervals from the full picture and mix, including music, B-roll and overlays. Cuts apply before the social end card. Downloaded SRT timings follow the shorter video. Source footage and existing drafts stay available. If you rearrange footage, review the saved ranges against the new timeline.
+
+For DNY campaign presets, independent episode formats, branded covers and queued delivery, see [Series Studio V2](SERIES-STUDIO-V2.md).

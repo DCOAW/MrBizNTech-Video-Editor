@@ -1,5 +1,6 @@
+import {cardArt} from './production-art.mjs';
 import {captionFrames} from './caption-studio.mjs';
-import {captionFace,captionRegular} from './caption-face.mjs';
+import {headlineFace,captionFace,captionRegular} from './caption-face.mjs';
 import {brandTicks} from './brand-layers.mjs';
 import {drawContent,ownsCaptions,brandAssets} from './brand-draw.mjs';
 import { join } from 'node:path';
@@ -17,7 +18,7 @@ export async function canvasEngine() {
       throw new Error('Install the Series Studio renderer with npm ci --omit=dev and restart.');
     });
     for (const [key, font] of Object.entries(fonts)) {
-      const path = fileURLToPath(new URL('../fonts/'+font.file, import.meta.url));
+      const path = key==='editorial'?headlineFace:fileURLToPath(new URL('../fonts/'+font.file, import.meta.url));
       if (!canvas.GlobalFonts.registerFromPath(path, 'series-'+key)) throw new Error('Missing font: '+font.label);
     }
     if(!canvas.GlobalFonts.registerFromPath(captionRegular,'series-arialRegular')||!canvas.GlobalFonts.registerFromPath(captionFace,'series-arial'))throw Error('Caption font unavailable. Restore editor/caption-fonts from the checkout and restart the editor.');
@@ -113,6 +114,7 @@ export async function studioTrack(plan, dir, source, signal, onUpdate) {
 export async function endCardImage(plan, logoPath, backgroundPath) {
   const {createCanvas,loadImage} = await canvasEngine();
   const {width,height} = plan;
+  if(plan.settings.endCard.version===2)return cardArt(plan.settings.endCard,width,height,logoPath,backgroundPath);
   const {cta,website} = plan.settings.endCard;
   const canvas = createCanvas(width,height);
   const ctx = canvas.getContext('2d');

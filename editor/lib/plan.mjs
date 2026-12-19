@@ -1,3 +1,4 @@
+import {validateCard} from './production-validation.mjs';
 import {validateBrand} from './brand-layers.mjs';
 import { checkLayout, dimensions } from './canvas-layout.mjs';
 import { validateSections } from './sections.mjs';
@@ -8,7 +9,7 @@ export const defaults = Object.freeze({
   aspect: 'vertical', quality: 'draft', framing: 'contain', mode: 'join', targetSeconds: 60,
   transition: 'cut', transitionSeconds: 0.4, originalVolume: 1, voiceVolume: 1,
   musicVolume: 0.15, voiceStart: 0, duckMusic: true, musicFade: 1.5,
-  branded:null, layout: null, sections: null, endCard: null, zoom: null, broll: null, brollFirst: 0, brollEvery: 0,
+  introCard:null, branded:null, layout: null, sections: null, endCard: null, zoom: null, broll: null, brollFirst: 0, brollEvery: 0,
   voiceAssetId: null, musicAssetId: null, voiceSequence: null, musicSequence: null, captionsAssetId: null, instructions: '', overlays: null,
 });
 
@@ -49,7 +50,9 @@ export function validateSettings(input = {}) {
   }
   number(s.brollFirst, 'First B-roll start', 0, 7200);
   if (s.brollEvery !== 0) number(s.brollEvery, 'B-roll interval', 0.1, 7200);
-  if (s.endCard != null) {
+  if(s.introCard)validateCard(s.introCard);
+  if(s.endCard?.version===2)validateCard(s.endCard);
+  else if (s.endCard != null) {
     const {enabled,seconds,logoId,website,cta} = s.endCard;
     const {transition='cut',backgroundColor='#101713',backgroundId=''} = s.endCard;
     if (!['cut','slideleft','wipeup','circleopen'].includes(transition) ||

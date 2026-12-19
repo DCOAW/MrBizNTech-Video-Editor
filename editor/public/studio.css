@@ -58,3 +58,4 @@ header {position:static}
 fieldset {border:0; padding:0; margin:0; min-width:0}
 fieldset .grid {margin-top:14px}
 fieldset:disabled {opacity:.65}
+.covers{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:1rem}.covers figure{margin:0}.covers img{width:100%;height:220px;object-fit:contain;background:#181a19}.covers figcaption{text-align:center;margin:.35rem}
