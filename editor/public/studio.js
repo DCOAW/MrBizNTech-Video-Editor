@@ -79,7 +79,7 @@ function queuePanel(queue) {
         <div class="grow"><div class="eyebrow">EP ${p.episode.number} · ${p.clips} clips</div><strong>${esc(p.episode.title)}</strong>
         <p>${esc(status(j))}</p>${running?`<progress max="1" value="${j.progress}"></progress>`:''}
         ${j?.error?`<p class="error">${esc(j.error)}</p>`:''}</div>
-        ${button('episode','Episode settings',p.id)}<a href="/?project=${p.id}">Editor ↗</a>
+        ${button('episode','Episode settings',p.id)}<a href="/?project=${p.id}">Editor ↗</a><a href="/smart?project=${p.id}">Hook variations ↗</a>
         ${running ? button('cancel','Cancel',p.id) : button('render',j?.status === 'failed'?'Retry':'Render',p.id)}
         ${j?.status === 'completed' ? `<a href="/api/projects/${p.id}/jobs/${j.id}/video?download">${j.output?.extension==='mov'?'MOV':'MP4'} ↓</a>` : ''}
         <a href="/api/projects/${p.id}/thumbnail" download="episode-${p.episode.number}.png">Thumbnail ↓</a></div>`;

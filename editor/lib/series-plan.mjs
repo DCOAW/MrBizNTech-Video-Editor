@@ -1,3 +1,4 @@
+import {variationOptions} from './smart-options.mjs';
 import {validatePreferences} from './production-validation.mjs';
 import {resolveTopics} from './brand-layers.mjs';
 import {roles} from './brand-layers.mjs';
@@ -51,6 +52,7 @@ export function validateKit(k, assets) {
   validateTemplates(k.templates, false);
   const kit=Object.fromEntries(Object.keys(newKit()).map(key => [key, key==='logoRoles'?roleMap:k[key]]));
   if(k.production)kit.production=validatePreferences(k.production,assets);
+  if(k.hookPrefs)kit.hookPrefs=variationOptions(k.hookPrefs);
   return kit;
 }
 
@@ -63,6 +65,7 @@ export function validateEpisode(e, store) {
     if (typeof value === 'string') check(string(e[key], ['script','transcript'].includes(key) ? 200000 : 500), 'Check episode field ' + key);
     if (typeof value === 'boolean') check(typeof e[key] === 'boolean', 'Invalid episode switch.');
   }
+  if(e.hookPrefs)variationOptions(e.hookPrefs);
   for(const key of ['topic','hook','takeaway','notes'])check(e[key]===undefined||string(e[key],key==='notes'?8000:400),'Check episode '+key+'.');
   check(plain(e.overrides) && Object.keys(e.overrides).every(k => Object.hasOwn(newKit(), k) && !['templates','name'].includes(k)), 'Invalid brand override.');
   validateTemplates(e.templates, true);

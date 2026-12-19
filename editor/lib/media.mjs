@@ -143,8 +143,8 @@ export async function overlayPreview(item, width, height, signal, animate = fals
   }
 }
 
-export async function renderProject({ project, plan, projectDir, jobId, onUpdate, signal }) {
-  const dir = join(projectDir, 'jobs', jobId); await mkdir(dir, { recursive: true });
+export async function renderProject({ project, plan, projectDir, jobId, outputDir, onUpdate, signal }) {
+  const dir = outputDir ?? join(projectDir, 'jobs', jobId); await mkdir(dir, { recursive: true });
   const assets = new Map(project.assets.map(a => [a.id, a]));
   const source = id => assets.get(id).shared ? join(projectDir, '..', 'brand-assets', id) : join(projectDir, 'media', assets.get(id).storageName);
   const studio = plan.studio;
