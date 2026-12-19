@@ -1,4 +1,5 @@
-import {emptyStudio,newLayer,newGroup,kinds,sections,roles,ctaStyles,motions,arrangements,setArrangement,brandExample,groupPreset,insertPreset,worldBox,parentBox,relative,nested,sectionBox,validateBrand,activeAt} from './brand-layers.mjs';
+import {easings} from './zoom.mjs';
+import {emptyStudio,newLayer,newGroup,kinds,sections,roles,ctaStyles,motions,arrangements,setArrangement,brandExample,groupPreset,insertPreset,resolveTopics,phaseSpec,worldBox,parentBox,relative,nested,sectionBox,validateBrand,activeAt} from './brand-layers.mjs';
 import {fonts} from './overlay-design.mjs';
 import {guideRects} from './canvas-layout.mjs';
 import {logoBytes} from './logo.js';
@@ -26,7 +27,13 @@ export function brandEditor({screen,p,api,changed,esc,notify,refresh,redraw,layo
     return grid(...Object.entries(o.box).map(([k,v])=>field('box.'+k,{x:'X (%)',y:'Y (%)',w:'Width (%)',h:'Height (%)'}[k],+(v*100).toFixed(3))));
   }
   function timing(l){
-    return grid(field('start','Start (s)',l.start),field('end','End (s) · blank for full video',l.end),field('duration','Display duration (s)',+((l.end??duration())-l.start).toFixed(3)),field('track','Track name',l.track,'text'),sel('enter','Entrance',labels(motions),l.enter),sel('exit','Exit',labels(motions),l.exit),field('motionSeconds','Animation length (s)',l.motionSeconds),field('opacity','Layer opacity (0–1)',l.opacity));
+    const names={still:'None',fade:'Fade',rise:'Rise (legacy)',slide:'Slide (legacy)',zoom:'Zoom (legacy)',...Object.fromEntries(motions.slice(5).map(m=>[m,m[0].toUpperCase()+m.slice(1)]))};
+    const curves={legacy:'Original ease-out',...labels(Object.keys(easings))};
+    const edge=(key,label)=>grid(sel(key,label,names,l[key]),field(key+'Duration',label+' duration (s)',l[key+'Duration']??l.motionSeconds),field(key+'Delay',label+' delay (s)',l[key+'Delay']??0),sel(key+'Ease',label+' easing',curves,l[key+'Ease']??'legacy'))+btn('preview-'+key,'Preview '+label.toLowerCase());
+    const cues=(p.captionTrack?.cues??[]).filter(c=>c.id),choices={'':'Manual timestamps',...Object.fromEntries(cues.map(c=>[c.id,c.start.toFixed(2)+' s · '+c.text.slice(0,55)]))};
+    const links=['headline','topic'].includes(l.kind)?grid(sel('firstCue','Transcript start',choices,l.transcriptLink?.first??''),sel('lastCue','Through transcript segment',choices,l.transcriptLink?.last??'')):'';
+    const span=resolveTopics({layers:[l]},cues).layers[0];
+    return grid(field('start','Start (s)',span.start),field('end','End (s) · blank for full video',span.end),field('duration','Display duration (s)',+((span.end??duration())-span.start).toFixed(3)),field('track','Track name',l.track,'text'),field('opacity','Layer opacity (0–1)',l.opacity))+links+edge('enter','Entrance')+edge('exit','Exit')+btn('stop-preview','Stop preview');
   }
   function textStyle(l){
     const s=l.style,num=(k,label)=>field('style.'+k,label,s[k]),color=(k,label)=>field('style.'+k,label,s[k],'color');
@@ -71,11 +78,15 @@ export function brandEditor({screen,p,api,changed,esc,notify,refresh,redraw,layo
   }
   function timeline(){
     const host=screen.querySelector('[data-brand-timeline]');host.hidden=!isOpen();if(!isOpen())return;
-    const s=state(),d=Math.max(.033,duration());
+    const s=resolveTopics(state(),p.captionTrack?.cues),d=Math.max(.033,duration());
     host.innerHTML='<h3>Overlay timeline</h3>'+s.layers.map(l=>{
-      const x=Math.min(100,l.start/d*100),w=Math.max(0,Math.min(d,l.end??d)/d*100-x);
-      return '<button data-brand-track="'+l.id+'" title="'+esc(l.name)+'"><span>'+esc(l.track)+'</span><span class="brand-lane"><i style="left:'+x+'%;width:'+w+'%"></i></span><small>'+l.start.toFixed(2)+'–'+(l.end??d).toFixed(2)+'s</small></button>';
-    }).join('');host.style.setProperty('--playhead',Math.min(100,time()/d*100)+'%');
+      return '<button data-brand-track="'+l.id+'" title="'+esc(l.name)+'"><span>'+esc(l.track)+'</span><span class="brand-lane"><i></i></span><small>'+l.start.toFixed(2)+'–'+(l.end??d).toFixed(2)+'s</small></button>';
+    }).join('');
+    host.querySelectorAll('.brand-lane i').forEach((bar,i)=>{
+      const l=s.layers[i],left=Math.min(100,l.start/d*100);
+      bar.style.left=left+'%';bar.style.width=Math.max(0,Math.min(d,l.end??d)/d*100-left)+'%';
+    });
+    host.style.setProperty('--playhead',Math.min(100,time()/d*100)+'%');
   }
   function drawGuides(c,w,h,issues){
     const el=screen.querySelector('[data-brand-warnings]');el.hidden=!isOpen()||!issues.length;
@@ -115,6 +126,14 @@ export function brandEditor({screen,p,api,changed,esc,notify,refresh,redraw,layo
     if(key==='section'){l.section=val;l.group='';l.box={x:0,y:0,w:1,h:1};return;}
     if(key==='assetId'){l.assetId=val;l.role=roleOf(val)??l.role;return;}
     if(key==='episodes'){l.episodes=val.trim()?val.split(',').map(v=>Number(v.trim())):[];return;}
+    if(key==='firstCue'||key==='lastCue'){
+      if(!val){delete l.transcriptLink;return;}
+      const link={first:val,last:val,...l.transcriptLink,[key==='firstCue'?'first':'last']:val};
+      const cues=p.captionTrack.cues,a=cues.find(c=>c.id===link.first),b=cues.find(c=>c.id===link.last);
+      if(!a||!b||b.start<a.start){if(key==='firstCue')link.last=val;else throw Error('Choose an ending caption after the first.');}
+      l.transcriptLink=link;const resolved=resolveTopics({layers:[l]},cues).layers[0];l.start=resolved.start;l.end=resolved.end;return;
+    }
+    if(['start','end','duration'].includes(key))delete l.transcriptLink;
     if(key==='duration'){l.end=l.start+val;return;}
     if(key==='end'){l.end=val===''?null:Number(val);return;}
     if(key.startsWith('rule.')){const [,i,k]=key.split('.');l.overrides[i][k]=val;return;}
@@ -138,15 +157,23 @@ export function brandEditor({screen,p,api,changed,esc,notify,refresh,redraw,layo
       if(key!=='groupId')remember(s);resetView();
     }catch(err){p.settings.branded=before;resetView();notify(err.message,true);}
   });
-  let selection='';
+  let selection='',animationFrame=0;
   screen.addEventListener('select',e=>{if(e.target.dataset.brand==='text')selection=e.target.value.slice(e.target.selectionStart,e.target.selectionEnd);});
   screen.addEventListener('click',async e=>{
     const button=e.target.closest('button');if(!button)return;
     const {brandAction:a,brandPick,brandTrack}=button.dataset,s=state();
-    if(brandPick||brandTrack){const l=s.layers.find(l=>l.id===(brandPick||brandTrack));pick(l);if(brandTrack)seek(l.start);resetView();return;}
+    if(brandPick||brandTrack){const l=s.layers.find(l=>l.id===(brandPick||brandTrack));pick(l);if(brandTrack)seek(resolveTopics({layers:[l]},p.captionTrack?.cues).layers[0].start);resetView();return;}
     if(!a)return;
     const l=current(),g=group(),before=structuredClone(s);
     try{
+      if(a==='stop-preview'){cancelAnimationFrame(animationFrame);return;}
+      if(a==='preview-enter'||a==='preview-exit'){
+        cancelAnimationFrame(animationFrame);const side=a.slice(8),span=resolveTopics({layers:[l]},p.captionTrack?.cues).layers[0],end=Math.min(duration(),span.end??duration());
+        const spec=phaseSpec(span,side,span.start,end),window=spec.delay+spec.duration+.15;
+        const start=side==='enter'?span.start:Math.max(span.start,end-window),until=side==='enter'?Math.min(end,start+window):end,now=performance.now();
+        function tick(t){if(!screen.isConnected||!isOpen())return;const v=start+(t-now)/1000;seek(Math.min(v,until));if(v<until)animationFrame=requestAnimationFrame(tick);}
+        animationFrame=requestAnimationFrame(tick);return;
+      }
       if(a==='add'){
         const type=root().querySelector('[data-brand=new]').value;
         const section={series:'header',headline:'header',speaker:'lower',lower:'lower',topic:'upper',cta:'cta',captions:'lower',logo:'header'}[type]??'free';

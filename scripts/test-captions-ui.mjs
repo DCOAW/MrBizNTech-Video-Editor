@@ -83,6 +83,16 @@ try {
   await move.locator('[data-zoom="peak"]').fill('116');
   await move.locator('[data-zoom="peak"]').blur();
   await page.waitForFunction(()=>document.querySelector('#cap-frame .camera-layer').style.transform==='scale(1.16)');
+  const peakTime=move.locator('[data-zoom="peakTime"]');
+  const newPeak=(Number(await peakTime.inputValue())-.1).toFixed(2);
+  await peakTime.fill(newPeak);await peakTime.blur();
+  assert.equal(Number(await peakTime.inputValue()),Number(newPeak));
+  await move.locator('[data-zoom="enabled"]').uncheck();
+  assert.ok(await page.locator('.motion-block.muted').count());
+  await move.locator('[data-zoom="enabled"]').check();
+  await move.getByRole('button',{name:'Set focus on source'}).click();
+  await page.locator('[data-focus-view]').click({position:{x:40,y:40}});
+  assert.equal(await move.locator('[data-zoom="focus"]').inputValue(),'Custom focus point');
   await control('opacity').fill('90');
   await control('background').fill('#350066');
   await page.locator('#logo-file').setInputFiles({name:'mark.svg',mimeType:'image/svg+xml',
@@ -156,11 +166,18 @@ try {
   page.once('dialog',dialog=>dialog.accept());
   await page.locator('#sub-file').setInputFiles({name:'rows.srt',mimeType:'text/plain',buffer:Buffer.from(many)});
   const rows=page.locator('.cap-rows'), nearEnd=rows.locator('[data-row="14"] textarea');
+  await nearEnd.evaluate(el=>window.editedCueElement=el);
   await nearEnd.fill('Edited in place');
   const before=await rows.evaluate(el=>el.scrollTop);
   assert.ok(before>0);
   await page.waitForFunction(()=>document.querySelector('#save-status').textContent==='All changes saved');
   assert.equal(await rows.evaluate(el=>el.scrollTop),before);
+  assert.ok(await nearEnd.evaluate(el=>el===window.editedCueElement&&el===document.activeElement));
+  await page.locator('[data-cst=undo]').click();
+  assert.equal(await nearEnd.inputValue(),'Caption 14');
+  await page.locator('[data-cst=redo]').click();
+  assert.equal(await nearEnd.inputValue(),'Edited in place');
+  assert.ok(await nearEnd.evaluate(el=>el===window.editedCueElement));
   await rows.locator('[data-row="14"] [data-cap="remove"]').click();
   assert.ok(await rows.evaluate(el=>el.scrollTop)>0);
   await page.locator('[data-from]').fill('1'); await page.locator('[data-to]').fill('1.5');

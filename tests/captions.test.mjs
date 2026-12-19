@@ -19,7 +19,7 @@ function fixture() {
   const assets=[{role:'video',id:'clip',storageName:'clip.mp4',hasAudio:true,duration:3}];
   const track=newCaptions();
   track.enabled=true;
-  track.cues=[{start:.5,end:1.8,text:'YES NOW',starts:[.5,1.2]}];
+  track.cues=[{start:.5,end:1.8,text:'YES NOW',starts:[.5,1.2],ends:[1.1,1.8],timingSource:'verified'}];
   track.style={...track.style,size:96,background:'#0000ff',opacity:100,position:'center',accent:'#ffff00',highlight:true};
   track.logo.id='logo';
   return {p:{assets,settings:{...defaults},clips:[{assetId:'clip',inSeconds:0,outSeconds:3}],captionTrack:track},
@@ -53,7 +53,7 @@ test('caption designer validates positions, timing, references and hard override
   track.cues[0].end=4;assert.throws(()=>prepare(p,store),/ends after/);
 });
 
-test('all templates and positions render, respecting measured or estimated word starts',()=>{
+test('all templates and positions render, using word highlighting only for measured intervals',()=>{
   assert.equal(Object.keys(presets).length,8);
   const {p,store}=fixture(), track=p.captionTrack;
   const canvas=createCanvas(540,960),ctx=canvas.getContext('2d');
@@ -68,7 +68,7 @@ test('all templates and positions render, respecting measured or estimated word 
   assert.deepEqual(grouped[0].starts,[.1,.55]);
   assert.equal(regroup(grouped,1)[1].start,.55);
   const cues=parseCaptions('WEBVTT\n\n00:00.000 --> 00:02.000\nTwo words');
-  assert.equal(regroup(cues,1)[1].start,1);
+  assert.deepEqual(regroup(cues,1),cues);
 });
 
 const ff=spawnSync('ffmpeg',['-version']).status===0;
@@ -143,7 +143,7 @@ fs.writeFileSync('speech.json', JSON.stringify({segments:[{words:[{word:'Hi',sta
   try {
     process.env.PATH=dir+':'+prev;
     const cues=await generateCaptions(edit,dir,true,4);
-    assert.deepEqual(cues,[{text:'Hi there',start:.6,end:1.3,starts:[.6,1.1]}]);
+    assert.deepEqual(cues,[{text:'Hi there',start:.6,end:1.3,starts:[.6,1.1],ends:[1,1.3],timingSource:'whisper'}]);
   } finally {process.env.PATH=prev;}
 });
 
@@ -378,4 +378,69 @@ test('section export cuts both streams across clip boundaries and retimes downlo
   const edit=prepare({...p,settings:{...p.settings,sections:[]},assets:p.assets.map(a=>a.id==='middle'?{...a,hasAudio:false}:a)},store);
   const {silences}=await scanSpeechPauses(edit,projectDir,false);
   assert.ok(silences.some(s=>Math.abs(s.start-1)<.1 && Math.abs(s.end-2)<.1));
+});
+
+test('segment clocks never animate spoken words and keyword suggestions require approval',async()=>{
+  const {captionFrames,dnyStyle,suggestKeywords,reliable,studioPresets}=await import('../editor/lib/caption-studio.mjs');
+  for(const style of Object.values(studioPresets))validateCaptions({...newCaptions(),style},[]);
+  for(const header of ['','WEBVTT\n\n']){
+    const [c]=parseCaptions(header+'1\n00:00:00.000 --> 00:00:02.000\nAI and small business');
+    assert.equal(reliable(c),false);
+    assert.deepEqual([...captionFrames({style:{...dnyStyle,animation:'active'},cues:[c]},2)],[0,60]);
+    assert.deepEqual(suggestKeywords(c).map(x=>x.label),['AI','small business']);
+    assert.equal(c.marks,undefined);
+  }
+  const legacy={start:0,end:2,text:'AI today',starts:[0,1]};
+  assert.equal(reliable(legacy),false);
+  const measured={...legacy,ends:[.5,1.5],timingSource:'whisper'};
+  assert.deepEqual([...captionFrames({style:studioPresets['Active word highlight'],cues:[measured]},2)].sort((a,b)=>a-b),[0,15,30,45,60]);
+});
+test('keyword ranges and measured intervals follow splits, merges, timeline nudges and removals',async()=>{
+  const {splitCue,mergeCues,reliable,shiftCue}=await import('../editor/lib/caption-studio.mjs');
+  const {survivingWords}=await import('../editor/lib/sections.mjs');
+  const c={id:'source',start:0,end:2,text:'Build um real impact',style:{size:74},starts:[0,.5,1,1.5],ends:[.4,1,1.4,2],timingSource:'verified',
+    marks:[{from:2,to:4,bold:true,italic:false,animate:false,color:'#FAAF3C'}]};
+  const [a,b]=splitCue(c,2);
+  assert.equal(a.id,c.id);assert.notEqual(b.id,a.id);assert.equal(b.marks[0].from,0);
+  const joined=mergeCues(a,b);assert.deepEqual(joined,c);
+  const [short]=survivingWords([c],[section(.5,1)]);
+  assert.equal(short.text,'Build real impact');assert.equal(short.marks[0].from,1);assert.ok(reliable(short));
+  shiftCue(short,1);assert.equal(short.starts[1],2);assert.equal(short.ends[1],2.4);
+  assert.equal(c.text,'Build um real impact');
+  const plain={id:'segment',start:0,end:3,text:'Choose the time'};
+  assert.throws(()=>splitCue(plain,1,0),/playhead/);
+  assert.deepEqual(splitCue(plain,1,1.75).map(x=>[x.start,x.end,reliable(x)]),[[0,1.75,false],[1.75,3,false]]);
+});
+test('shared painter matches stationary caption bounds and phrase colors in the encoded zoomed video',{skip:!ff},async t=>{
+  const {captionBox,dnyStyle}=await import('../editor/lib/caption-studio.mjs');
+  const {initialZoom}=await import('../editor/lib/zoom.mjs');
+  const {newLayout}=await import('../editor/lib/canvas-layout.mjs');
+  const {p,store}=fixture(),projectDir=await workspace(t),track=p.captionTrack;
+  const layout=newLayout('dny');
+  const boxes=['top','videoTop','videoCenter','videoBottom','bottom'].map(placement=>captionBox({placement},layout));
+  assert.ok(boxes[0].y<boxes.at(-1).y);assert.ok(boxes[1].y<boxes[2].y&&boxes[2].y<boxes[3].y);
+  track.logo.id='';track.placement='custom';track.box={x:.1,y:.2,w:.8,h:.2};track.style={...dnyStyle};
+  track.cues=[{id:'dny',start:0,end:3,text:'Create real impact',style:{size:72},marks:[{from:2,to:3,color:'#FAAF3C',bold:true,italic:true,animate:false}]}];
+  p.clips[0].flipHorizontal=true;
+  p.settings.zoom={...initialZoom(),events:[{start:0,end:2.8,peak:122,focus:'Center'}]};
+  const {plan,snapshot}=prepare(p,store);
+  await renderProject({project:snapshot,plan,projectDir,jobId:'stationary',onUpdate:()=>{}});
+  const file=join(projectDir,'jobs','stationary','draft.mp4'),w=plan.width,h=plan.height,canvas=createCanvas(w,h),ctx=canvas.getContext('2d');
+  drawCaptions(ctx,track,'vertical',.5);
+  const goldBox=(data,channels)=>{
+    let left=w,top=h,right=-1,bottom=-1;
+    for(let y=0;y<h;y++)for(let x=0;x<w;x++){const i=(y*w+x)*channels;
+      if(data[i]>190&&data[i+1]>105&&data[i+1]<215&&data[i+2]<130&&(channels===3||data[i+3]>128)){
+        left=Math.min(left,x);right=Math.max(right,x);top=Math.min(top,y);bottom=Math.max(bottom,y);}}
+    assert.ok(right-left>20&&bottom-top>5);return [left,top,right,bottom];
+  };
+  const expected=goldBox(ctx.getImageData(0,0,w,h).data,4);
+  for(const sec of ['0.2','1.4','2.6']){
+    const result=spawnSync('ffmpeg',['-v','error','-ss',sec,'-i',file,'-frames:v','1','-pix_fmt','rgb24','-f','rawvideo','pipe:1'],{maxBuffer:w*h*4});
+    assert.equal(result.status,0,result.stderr.toString());
+    goldBox(result.stdout,3).forEach((x,i)=>assert.ok(Math.abs(x-expected[i])<=3,'shared bounds at '+sec+' sec'));
+  }
+  const updated={...track,style:{...track.style,size:32,color:'#CCEEFF'}};
+  assert.deepEqual(updated.cues[0].style,{size:72});
+  validateCaptions(updated,[]);
 });

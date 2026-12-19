@@ -1,4 +1,9 @@
 #!/usr/bin/env node
+import {createProduction,refreshCopy,switchFormat,variantProject,presetsFromProject,checkpoint,restoreProduction} from './lib/production.mjs';
+import {formatsOK,validCover,validateCard} from './lib/production-validation.mjs';
+import {suggestions} from './lib/zoom.mjs';
+import {cardArt,coverArt} from './lib/production-art.mjs';
+import {trajan,headlineFace,captionFace,captionRegular} from './lib/caption-face.mjs';
 import { createServer } from 'node:http';
 import { createReadStream, createWriteStream } from 'node:fs';
 import { lstat, mkdir, readFile, readdir, rename, rm, stat, writeFile } from 'node:fs/promises';
@@ -25,10 +30,10 @@ const types = { '.mp4': 'video/mp4', '.mov': 'video/quicktime', '.mkv': 'video/x
   '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac', '.flac': 'audio/flac', '.ogg': 'audio/ogg', '.srt': 'text/plain; charset=utf-8' };
 
 function json(res, status, data) { res.writeHead(status, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }); res.end(JSON.stringify(data)); }
-async function body(req) {
+async function body(req,maxBytes=1_000_000) {
   req.setEncoding('utf8');
   let text = '';
-  for await (const chunk of req) { text += chunk; if (Buffer.byteLength(text) > 1_000_000) throw new Error('Request is too large.'); }
+  for await (const chunk of req) { text += chunk; if (Buffer.byteLength(text) > maxBytes) throw new Error('Request is too large.'); }
   try { return JSON.parse(text || '{}'); } catch { throw new Error('Invalid JSON request.'); }
 }
 async function atomic(file, value) {
@@ -133,24 +138,36 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
   queue.sort((a,b) => a.createdAt.localeCompare(b.createdAt));
   if (queue.length) void pump();
 
-  async function enqueue(id, batch = false) {
+  function applySeries(p,series){
+    check(series,'Select a saved series.');
+    createProduction(p,series,studio.data.kits.find(k=>k.id===series.kitId),studio.data.presets.find(v=>v.id===series.presetId));
+    validateSettings(p.settings);
+  }
+  async function enqueue(id, batch = false, delivery = null) {
     if (!tools.ffmpeg.ok || !tools.ffprobe.ok) throw new Error('Install FFmpeg and ffprobe, then restart the editor before rendering.');
-    let item;
+    const items=[];
     const project = await mutate(id, p => {
-      if (p.jobs.some(j => ['queued', 'running'].includes(j.status))) throw new Error('This project already has a queued or running draft. Wait or cancel it first.');
-      if (batch) check(p.episode, 'Choose an episode.');
-      if (queue.length >= 100) throw new Error('The render queue is full. Wait for a draft to finish.');
-      const jobId = randomUUID(), createdAt = new Date().toISOString();
-      try {
-        const { plan, snapshot } = prepare(p, studio.data);
-        p.jobs.push({ id: jobId, version: p.nextVersion++, status: 'queued', stage: 'Queued', progress: 0, createdAt, plan, snapshot });
-        item = { projectId: id, jobId, plan, snapshot };
-      } catch (error) {
-        if (!batch) throw error;
-        p.jobs.push({ id: jobId, version: p.nextVersion++, createdAt, status: 'failed', stage: 'Check settings', error: error.message, progress: 0 });
+      check(!p.jobs.some(j => ['queued','running'].includes(j.status)), 'Wait for this episode’s queued exports or cancel them first.');
+      if(batch)check(p.episode,'Choose an episode.');
+      const variants = delivery?.formats ?? [null];
+      if(delivery)check(p.production && formatsOK(variants),'Select one to four production formats.');
+      check(queue.length+variants.length<=100,'The render queue is full.');
+      for(const aspect of variants){
+        const jobId=randomUUID(),createdAt=new Date().toISOString(),version=p.nextVersion++;
+        try{
+          const edit=aspect?variantProject(p,aspect):p;
+          if(aspect)edit.settings.quality='final';
+          const {plan,snapshot}=prepare(edit,studio.data);
+          const fileBase=aspect?String(delivery.filename||p.name).slice(0,100).replace(/[^A-Za-z0-9._ -]/g,'-').trim()+'-'+aspect+'-v'+version:undefined;
+          p.jobs.push({id:jobId,version,status:'queued',stage:'Queued',progress:0,createdAt,plan,snapshot,format:aspect,fileBase});
+          items.push({projectId:id,jobId,plan,snapshot});
+        }catch(error){
+          if(!batch)throw error;
+          p.jobs.push({id:jobId,version,createdAt,status:'failed',stage:'Check settings',error:error.message,progress:0});
+        }
       }
     });
-    if (item) { queue.push(item); void pump(); }
+    if(items.length){queue.push(...items);void pump();}
     return publicProject(project);
   }
   async function pump() {
@@ -197,7 +214,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         }
       }
       if (req.method === 'GET' && pathname === '/api/status') { json(res, 200, { token, tools, maxUploadBytes: maxUploadGB * 1024 ** 3 }); return; }
-      if (pathname === '/api/series' && req.method === 'GET') { json(res, 200, studio.data); return; }
+      if (pathname === '/api/series' && req.method === 'GET') { json(res, 200, {...studio.data,faces:{headline:trajan?'Trajan Pro':'EB Garamond Bold',caption:captionFace.endsWith('Arimo-Bold.ttf')?'Arimo Bold':'Arial Bold'}}); return; }
       if (pathname === '/api/series/batch' && req.method === 'POST') {
         const { ids } = await body(req);
         check(Array.isArray(ids) && ids.length && ids.length <= 100 && ids.every(id => typeof id === 'string' && uuid.test(id)), 'Choose up to 100 episodes.');
@@ -219,7 +236,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         check(a, 'Asset not found.');
         await serveFile(req, res, join(studio.dir, a.id), ['logos','backgrounds'].includes(a.type) ? 'image/png' : types[extname(a.name).toLowerCase()]); return;
       }
-      if (['/api/series/kits','/api/series/campaigns','/api/series/layouts','/api/series/brand-groups'].includes(pathname) && req.method === 'POST') {
+      if (['/api/series/kits','/api/series/campaigns','/api/series/layouts','/api/series/brand-groups','/api/series/presets'].includes(pathname) && req.method === 'POST') {
         json(res, 200, await studio.save(pathname.split('/').at(-1), await body(req))); return;
       }
       if (pathname === '/api/overlay-preview' && req.method === 'POST') {
@@ -267,9 +284,22 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         }
         if (!action && req.method === 'GET') { json(res, 200, publicProject(await loadProject(id))); return; }
         if (!action && req.method === 'PATCH') {
-          const input = await body(req);
+          const input = await body(req,8_000_000);
           const project = await mutate(id, p => {
+            if(input.productionRevision!==undefined)check(input.productionRevision===p.production?.revision,'This episode changed in another window. Reload before editing.');
+            if(input.episodeDelivery){
+              const {aspect,quality}=input.episodeDelivery;
+              check(formatsOK([aspect])&&['draft','final'].includes(quality),'Choose a valid episode delivery format and resolution.');
+              if(p.production&&aspect!==p.production.active)switchFormat(p,aspect);
+              if(p.settings.layout&&p.settings.aspect!==aspect)p.settings.layout.custom=null;
+              Object.assign(p.settings,{aspect,quality});
+            }
             if (input.settings) {
+              if(p.production && p.production.active!==input.settings.aspect){
+                if(input.captionTrack)Object.assign(input.captionTrack,{placement:p.production.variants[input.settings.aspect]?.placement,box:p.production.variants[input.settings.aspect]?.box});
+                switchFormat(p,input.settings.aspect);
+                input.settings={...input.settings,layout:p.settings.layout,branded:p.settings.branded};
+              }
               p.settings = validateSettings(input.settings);
               for (const cut of p.settings.broll) {
                 if (!p.assets.some(a => a.id === cut.assetId && a.role === 'broll')) throw new Error('Choose an uploaded B-roll source.');
@@ -279,7 +309,15 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
             if (input.interview !== undefined) p.interview = validateInterview(input.interview,p.assets);
             if (input.episode !== undefined) {
               validateEpisode(input.episode, studio.data);
+              const previous=p.episode;
               p.episode = input.episode;
+              const series=studio.data.campaigns.find(c=>c.id===p.episode.campaignId);
+              if(!previous&&input.applySeriesDefaults&&series.presetId)applySeries(p,series);
+              if(previous)refreshCopy(p,previous);
+              if(p.production&&input.importEpisodeCues){
+                p.captionTrack.cues=p.episode.cues.map(c=>({...c,id:randomUUID()}));
+                validateCaptions(p.captionTrack,studio.data.assets);
+              }
             }
             if (input.name !== undefined) { if (typeof input.name !== 'string' || !input.name.trim() || input.name.length > 100) throw new Error('Invalid project name.'); p.name = input.name.trim(); }
             if (input.clips !== undefined) {
@@ -384,6 +422,61 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
           if (!asset) { json(res, 404, { error: 'Source file not found.' }); return; }
           await serveFile(req, res, media[2] ? join(location(id), 'thumbs', asset.id + '.jpg') : join(location(id), 'media', asset.storageName), media[2] ? 'image/jpeg' : types[extname(asset.storageName)], url.searchParams.has('download') ? asset.name : undefined); return;
         }
+        if(action==='production' && req.method==='POST'){
+          const input=await body(req);
+          if(input.op==='batch'){json(res,202,await enqueue(id,false,input));return;}
+          if(input.op==='preset'){
+            const p=await loadProject(id);
+            check(p.production,'Apply a series preset first.');
+            json(res,201,await studio.save('presets',presetsFromProject(p,input.name)));return;
+          }
+          const project=await mutate(id,p=>{
+            if(input.op==='undo'||input.op==='redo'){restoreProduction(p,input.op==='redo');return;}
+            check(p.episode,'Save the episode first.');
+            if(input.op==='apply'){checkpoint(p);applySeries(p,studio.data.campaigns.find(c=>c.id===p.episode.campaignId));return;}
+            check(p.production,'Apply a series preset first.');
+            if(input.op==='motion'){
+              const {plan}=prepareTimeline(p,studio.data);
+              const z=p.settings.zoom, additions=suggestions(p.captionTrack?.cues.length?p.captionTrack.cues:p.episode.cues,z,plan);
+              check(additions.length,'No additional motion fits the current speech and cut windows.');
+              checkpoint(p);z.events.push(...additions.map(s=>s.move));return;
+            }
+            if(input.op==='switch'){switchFormat(p,input.aspect);return;}
+            check(input.op==='save','Unknown production action.');
+            check(input.revision===(p.production.revision??0),'Production settings changed. Reload before saving.');
+            checkpoint(p);
+            p.production.cover=validCover(input.cover);
+            check(formatsOK(input.formats),'Select at least one export format.');
+            p.production.exports=input.formats;
+            p.production.filename=String(input.filename??'').slice(0,100);
+            p.settings.introCard=validateCard(input.intro);
+            p.settings.endCard=validateCard(input.outro);
+            for(const card of [input.intro,input.outro]){
+              for(const [key,type] of [['logoId','logos'],['backgroundId','backgrounds']]){
+                check(!card[key]||studio.data.assets.some(a=>a.id===card[key]&&a.type===type),'A card asset is missing from this workspace.');
+              }
+            }
+            p.production.revision=(p.production.revision??0)+1;
+          });
+          json(res,200,publicProject(project));return;
+        }
+        if(['cover','production-card'].includes(action)&&req.method==='GET'){
+          check(previewsRunning<4,'Preview is busy. Try again shortly.');
+          const p=await loadProject(id),q=url.searchParams,aspect=q.get('aspect')||p.settings.aspect,kind=q.get('kind')==='jpeg'?'jpeg':'png';
+          check(p.production && formatsOK([aspect]),'Choose a production episode and format.');
+          previewsRunning++;
+          try{
+            let bytes;
+            if(action==='cover')bytes=await coverArt(p,aspect,kind,q.has('guides')&&!q.has('download'),join(location(id),'media'),studio.dir,studio.data.assets);
+            else{
+              const card=p.settings[q.get('which')==='intro'?'introCard':'endCard'];
+              const [w,h]=outputDimensions({aspect,quality:'draft'});
+              bytes=await cardArt(card,w,h,card.logoId&&join(studio.dir,card.logoId),card.backgroundId&&join(studio.dir,card.backgroundId));
+            }
+            res.writeHead(200,{'Content-Type':'image/'+(action==='cover'?kind:'png'),'Cache-Control':'no-store',...(q.has('download')?{'Content-Disposition':'attachment; filename="cover-'+aspect+'.'+kind+'"'}:{})});res.end(bytes);
+          }finally{previewsRunning--;}
+          return;
+        }
         if (action === 'thumbnail' && req.method === 'GET') {
           const p = await loadProject(id);
           check(p.episode, 'Choose an episode.');
@@ -431,7 +524,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
               const label = job.name?.replace(/[^\p{L}\p{N} _-]/gu,'-') || project.name;
               const ext=job.output?.extension==='mov'?'mov':'mp4';
               await serveFile(req,res,join(location(id),'jobs',job.id,'draft.'+ext),ext==='mov'?'video/quicktime':'video/mp4',
-                url.searchParams.has('download') ? label+'-'+job.id.slice(0,8)+'.'+ext : undefined);
+                url.searchParams.has('download') ? (job.fileBase||label+'-'+job.id.slice(0,8))+'.'+ext : undefined);
             }
             else if (jobRoute[2] === 'plan') json(res, 200, job.plan);
             else if (jobRoute[2] === 'thumbnail') {
@@ -444,7 +537,12 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
           }
         }
       }
+      if(pathname==='/fonts/caption-regular.ttf'&&['GET','HEAD'].includes(req.method)){await serveFile(req,res,captionRegular,'font/ttf');return;}
+      if(pathname==='/fonts/headline-face.otf'&&['GET','HEAD'].includes(req.method)){await serveFile(req,res,headlineFace,'font/otf');return;}
+      if(pathname==='/fonts/caption-face.ttf'&&['GET','HEAD'].includes(req.method)){await serveFile(req,res,captionFace,'font/ttf');return;}
       const staticFiles = {
+        '/production-ui.js':['production-ui.js','text/javascript'],
+        '/caption-studio.mjs':['../lib/caption-studio.mjs','text/javascript'], '/caption-tools.js':['caption-tools.js','text/javascript'],
         '/sections.mjs':['../lib/sections.mjs','text/javascript'],
         '/section-editor.js':['section-editor.js','text/javascript'],
         '/brand-editor.js':['brand-editor.js','text/javascript'],

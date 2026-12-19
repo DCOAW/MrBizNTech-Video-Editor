@@ -152,13 +152,15 @@ the caption times to match the new edit.
 
 ### Transcript zooms
 
+See [Precision Camera Motion and Timeline Studio](MOTION-STUDIO.md) for keyframes, pan, editable topic links and overlay animation previews.
+
 1. Finish trims, cutaways and transitions. Open **Captions** and generate a
    transcript, import SRT or WebVTT, or add timed lines. **Use Sound subtitles**
    copies an existing Sound SRT. If there are no caption groups, Camera motion
    can use timed Street Interview or Series Studio speech directly.
 2. Under **Camera motion**, choose a preset and focus point. Try **Upper center**
    for one speaker or **Upper left** or **Upper right** for an off-center guest.
-   The focus point stays fixed. Check the framing when a guest moves.
+   Enable pan to move the focus over the sequence. Check the framing when a guest moves.
 3. Optionally add priority phrases separated by commas, such as
    `ResetXR, new worlds, real possibilities`. Select **Find best moments**.
    Each suggestion shows its transcript excerpt and the reasons it was chosen.
@@ -173,6 +175,9 @@ the caption times to match the new edit.
 
 | Preset | Peak scale | Minimum spacing | Target duration |
 | --- | --- | --- | --- |
+| Subtle Executive (DNY default) | 110% | 9 s | 4 s |
+| Founder Emphasis | 114% | 8 s | 3 s |
+| High-Impact Social | 118% | 6 s | 2 s |
 | Natural | 108% | 12 s | 5 s |
 | Viral Social | 115% | 5 s | 1.8 s |
 | Founder Authority | 110% | 9 s | 4 s |
@@ -184,15 +189,15 @@ the caption times to match the new edit.
 The editor scores timed speech locally. Priority phrases carry the most weight.
 Other signals include numbers, questions, English emphasis words, the opening
 and pauses. Word timestamps help place the peak. Without them, the editor
-estimates timing within each group. The highest-scoring eligible moments get
+uses the supplied segment bounds. The highest-scoring eligible moments get
 first choice, then results appear in timeline order. Use the suggestions as editorial guidance.
 No transcript is sent to a remote service.
 
 **Timing and limits**
 
 Peak scale ranges from 101% to 130%. Automatic spacing ranges from 3 to 60
-seconds between starts. Manual moves can be closer. Each zoom eases in, holds
-for 20% of its time and returns to 100%. Moves shorten near clip boundaries.
+seconds between starts. Manual moves can be closer. Legacy zooms ease in, hold
+for 20% of their time and return to 100%. Precision sequences have editable peaks, holds, start and end scales, and easing. Moves shorten near clip boundaries.
 Up to 24 non-overlapping moves of at least 0.5 seconds each can be applied.
 They cannot cross clip boundaries, transitions or B-roll. Applied times stay
 fixed when you edit the transcript. Recheck them after changing the cut.
@@ -204,18 +209,9 @@ filter. Projects without applied zooms do not require it.
 
 ### Format and preview
 
-Choose one of eight templates or adjust font, size, text and highlight
-colors, uppercase, padding, background color and opacity, outline, shadow,
-alignment and one of nine safe-zone positions. Set background opacity to 0%
-for transparent captions. Type scales with output resolution and shrinks
-to fit the selected line count. **Words per group** applies to generation
-or **Regroup words**. Regrouping can change timing and line breaks.
+Open **Captions → Caption style** to choose a DNY look or a legacy template. Use **Caption bounding box** above the preview to place captions in a canvas section, inside the video frame or at custom coordinates. Select words in a cue and open **Keyword emphasis** to style that phrase. **Highlight spoken word** follows measured word intervals from Whisper. SRT and WebVTT imports retain their supplied cue times.
 
-**Highlight spoken word** follows word starts from Whisper. Imported subtitles
-and manually entered groups divide time evenly between words. Correcting
-spelling preserves word starts. Changing the word count or cue timing
-switches that group to estimated highlights. **Save style** keeps one
-custom style in this browser for reuse with **Use saved style**.
+See the [Caption Studio guide](CAPTION-STUDIO.md) for named presets, timing edits, keyboard focus behavior, section removal and export examples.
 
 ### Keep titles clear of captions
 
@@ -506,3 +502,5 @@ Open **Captions → Section remover** after arranging your footage. The preview 
 **Find from captions** suggests fillers and later occurrences of four or more consecutive matching words. It ignores case and punctuation, keeps the earlier take, and uses known word or caption boundaries. Use a manual range for paraphrased retakes. **Transcribe & find** uses local Whisper on the selected camera or voiceover track without replacing your edited captions. **Scan pauses** measures silence in that speech track with FFmpeg, using the selected minimum pause and keeping 0.16 seconds at each edge.
 
 Select the suggestions you want to remove and click **Apply selected**. The next draft removes those intervals from the full picture and mix, including music, B-roll and overlays. Cuts apply before the social end card. Downloaded SRT timings follow the shorter video. Source footage and existing drafts stay available. If you rearrange footage, review the saved ranges against the new timeline.
+
+For DNY campaign presets, independent episode formats, branded covers and queued delivery, see [Series Studio V2](SERIES-STUDIO-V2.md).

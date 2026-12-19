@@ -41,7 +41,7 @@ export function composeFootage({plan,asset,args,filters,firstInput,sourceLabel,p
   base=overlay(base,under,0,0,'under');
   if(p.visible){
     const g=fitSource(asset.width,asset.height,rect(p,w,h),v.fit,v.crop,v.scale);
-    const effects=moves.filter(m=>m.end>offset).map(m=>zoomFilter({...m,start:m.start-offset,end:m.end-offset}));
+    const effects=moves.filter(m=>m.enabled!==false&&m.end>offset&&m.start<offset+duration).map(m=>zoomFilter(m,offset));
     filters.push(video+[cropFilter(g),'scale='+g.w+':'+g.h,'setsar=1',...(Boolean(flip)!==v.flip?['hflip']:[]),...effects,'format=rgba'].join(',')+label('fg'));
     base=overlay(base,label('fg'),g.x,g.y,'placed');
   }else filters.push(video+'nullsink');

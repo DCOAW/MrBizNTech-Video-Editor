@@ -1,13 +1,12 @@
 import {parseCaptions} from './series.mjs';
 import {brandEditor} from './brand-editor.js';
-import {drawBrand,ownsCaptions,brandAssets} from './brand-draw.mjs';
+import {drawContent,precisionProject,ownsCaptions,brandAssets} from './brand-draw.mjs';
 import {newLayout,checkLayout,dimensions,layerNames,guideNames,rect,guideRects,paintLayout} from './canvas-layout.mjs';
 import {backgroundBytes,logoBytes} from './logo.js';
 import {loadFonts,drawOverlay} from './caption-editor.js';
-import {drawCaptions} from './captions.mjs';
 import {drawStudio} from './series-draw.mjs';
 import {textZones} from './text-layout.mjs';
-import {anchors,scaleAt} from './zoom.mjs';
+import {cameraAt} from './zoom.mjs';
 
 export function layoutEditor({p,screen,api,saveNow,changed,notify,esc}){
   const $=s=>screen.querySelector(s), settings=p.settings;
@@ -122,27 +121,27 @@ export function layoutEditor({p,screen,api,saveNow,changed,notify,esc}){
     if(video.readyState>=1&&Math.abs(video.currentTime-when)>.015)video.currentTime=Math.max(0,when);
     paint();
   }
+  const layer=document.createElement('canvas');
   function paint(){
     if(!screen.isConnected)return;
     const ctx=art.getContext('2d'),w=art.width,h=art.height;
     const src=video.readyState>=2&&video.videoWidth&&(hasFrame||!video.requestVideoFrameCallback)?video:images.get(poster);
     $('[data-preview-status]').textContent=!p.clips.length?'Add footage in the Footage tab to preview it here.':!src?'Loading footage…':src===video?'':'Source thumbnail · video preview unavailable or loading.';
     const seg=projectInfo?.segments.findLast(s=>s.timelineStart<=time),cut=projectInfo?.broll.find(c=>time>=c.start&&time<c.end);
-    const move=!cut&&settings.zoom?.events?.find(e=>time>=e.start&&time<e.end);
-    const anchor=move&&anchors[move.focus];
-    paintLayout(ctx,l,images,src,(cut??seg??p.clips[0])?.flipHorizontal,move?{x:anchor[0],y:anchor[1],scale:scaleAt(move,time)}:null);
+    const move=!cut&&settings.zoom?.events?.find(e=>e.enabled!==false&&time>=e.start&&time<e.end);
+    paintLayout(ctx,l,images,src,(cut??seg??p.clips[0])?.flipHorizontal,move?cameraAt(move,time):null);
     const studio=projectInfo?.graphics,track=p.captionTrack,overlays=projectInfo?.overlays??[];
     const ownership=ownsCaptions(settings.branded,p.episode?.number??studio?.episode.number);
     const zones=textZones(w,h,settings.aspect,track,studio,overlays,l);
+    if(precisionProject(settings))for(const item of overlays)if(time>=item.start&&time<item.end)drawOverlay(ctx,item,zones.get(item),time);
     if(studio){
-      const layer=document.createElement('canvas');layer.width=w;layer.height=h;
+      if(layer.width!==w)layer.width=w;if(layer.height!==h)layer.height=h;
       const model={...studio,brand:track?.logo.id?{...studio.brand,watermark:'off'}:studio.brand,
         scenes:ownership||track?.enabled&&track.cues.length?studio.scenes.filter(s=>s.kind!=='captions'):studio.scenes};
       drawStudio(layer.getContext('2d'),model,settings.aspect,time,images,false,zones);ctx.drawImage(layer,0,0);
     }
-    if(track)drawCaptions(ctx,ownership?{...track,enabled:false}:track,settings.aspect,time,images.get(track.logo.id),l);
-    const issues=drawBrand(ctx,settings.branded,{layout:settings.layout,time,duration:duration(),episode:p.episode?.number??studio?.episode.number,images,track,cues:soundCues??studio?.scenes?.filter(s=>s.kind==='captions'),aspect:settings.aspect});
-    for(const item of overlays)if(time>=item.start&&time<item.end)drawOverlay(ctx,item,zones.get(item),time);
+    const issues=drawContent(ctx,settings,{layout:settings.layout,time,duration:duration(),episode:p.episode?.number??studio?.episode.number,images,track,cues:soundCues??studio?.scenes?.filter(s=>s.kind==='captions'),aspect:settings.aspect},images.get(track?.logo.id));
+    if(!precisionProject(settings))for(const item of overlays)if(time>=item.start&&time<item.end)drawOverlay(ctx,item,zones.get(item),time);
     guides(issues);
   }
   function guides(issues){

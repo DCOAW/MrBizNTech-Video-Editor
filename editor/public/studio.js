@@ -1,5 +1,7 @@
 import {roles as logoRoles} from './brand-layers.mjs';
-import { logoBytes } from './logo.js';
+import {productionViews} from './production-ui.js';
+import {studioPresets} from './caption-studio.mjs';
+import { logoBytes,backgroundBytes } from './logo.js';
 import { newEpisode, newKit, resolveBrand, formats, styles, names, palette, parseCaptions,
   motions, easings, positions, compileScenes } from './series.mjs';
 import { newSeriesIntro } from './series-intro.mjs';
@@ -84,10 +86,12 @@ function queuePanel(queue) {
     }).join('') || '<p>Add your first episode to begin. Each episode has its own footage, sound, captions and delivery settings.</p>'}
   </section>`;
 }
+const productionUI=productionViews({bind,button,choose,grid,esc,upload,list});
+let coverGuides=true,importEpisodeCues=false,saveTimer,editRevision=0,autosaving=Promise.resolve();
 function campaignPage() {
   return `<section><div class="tools"><h2>Campaign settings</h2>${button('new-campaign','＋ New campaign')}</div>
     ${grid(bind(campaign,'name','Campaign name'),bind(campaign,'credit','Collaboration credit'),bind(campaign,'kitId','Brand kit',list(data.kits)))}
-    ${saveButton()}</section>${campaign.id ? queuePanel(false):''}`;
+    ${productionUI.series(campaign,data)}${saveButton()}</section>${campaign.id ? queuePanel(false):''}`;
 }
 function library(type, label) {
   const logo = type === 'logos';
@@ -112,7 +116,7 @@ function kitPage() {
     ${bind(kit,'name','Kit name')}${grid(...Object.entries(properties).map(([k,args])=>bind(kit,k,...args)))}
     <p>Assign saved kits on the Campaign tab. JSON stores references to your local library.</p>
     ${saveButton()}</section>
-    ${library('logos','Logos')}${library('music','Music')}${library('sounds','Sound effects')}
+    ${productionUI.brand(kit,data)}${library('logos','Logos')}${library('music','Music')}${library('sounds','Sound effects')}
     ${templatesPanel(kit, false)}`;
 }
 function introControls(t) {
@@ -162,6 +166,7 @@ function episodePage() {
     ${grid(toggle(e,'useMusic','Use kit music when available'),toggle(e,'useTransition','Use kit join transition'),toggle(e,'normalize','Normalize speech before mixing'))}
     <p>Turn off kit music or transitions to use your editor choices.</p></section>
     <details><summary>Story, research & partners</summary>
+      ${grid(bind(e,'topic','Video topic'),bind(e,'hook','Opening hook'),bind(e,'takeaway','Secondary takeaway'),bind(e,'notes','Editing notes','area'))}
       ${grid(bind(e,'speaker','Speaker'),bind(e,'role','Role / affiliation'),bind(e,'quote','Signature quote'))}
       ${grid(bind(e,'script','Script','area'),bind(e,'transcript','Transcript notes','area'))}
       ${grid(bind(e,'statistic','Research statistic'),bind(e,'source','Attribution / source'),bind(e,'partner','Partner'),bind(e,'impact','Impact metrics'))}
@@ -192,12 +197,12 @@ function episodePage() {
 function render() {
   fields = [];
   cancelAnimationFrame(animation);
-  const tabs = ['Campaign','Brand kit',...(episode?['Episode']:[]),'Queue'];
+  const tabs = ['Campaign','Brand kit',...(episode?['Episode','Production']:[]),'Queue'];
   $('#studio').innerHTML = `<div class="heading"><div><div class="eyebrow">Production workspace</div><h1>${esc(campaign.name)}</h1>
     <p>${esc(campaign.credit)}</p><div class="swatches">${Object.keys(palette).map(k=>`<i data-swatch="${k}"></i>`).join('')}</div></div>
     ${choose('campaign',list(data.campaigns),campaign.id,'Active campaign')}</div>
     <nav>${tabs.map(name=>button('tab',name,name,tab === name?'active':'')).join('')}</nav>
-    ${tab === 'Campaign' ? campaignPage() : tab === 'Brand kit' ? kitPage() : tab === 'Episode' ? episodePage() : queuePanel(true)}`;
+    ${tab === 'Campaign' ? campaignPage() : tab === 'Brand kit' ? kitPage() : tab === 'Episode' ? episodePage() : tab==='Production'?productionUI.episode(project,data,coverGuides):queuePanel(true)}`;
   document.querySelectorAll('[data-swatch]').forEach(el => el.style.backgroundColor = (tab==='Brand kit'?kit:kitFor())[el.dataset.swatch]);
   play(false).catch(report);
 }
@@ -215,7 +220,7 @@ async function play(animate) {
     canvas.style.backgroundImage = 'url('+referenceURL+')';
     canvas.style.backgroundSize = 'cover'; canvas.style.backgroundPosition = 'center';
   }
-  fontReady ??= Promise.all(Object.entries(fonts).map(async ([key,f])=>{
+  fontReady ??= Promise.all(Object.entries({...fonts,arial:{file:'caption-face.ttf'},arialRegular:{file:'caption-regular.ttf'}}).map(async ([key,f])=>{
     const face = await new FontFace('series-'+key, 'url(/fonts/'+f.file+')').load();
     document.fonts.add(face);
   }));
@@ -255,7 +260,28 @@ async function play(animate) {
   frame(start);
 }
 function report(error) { notice(error.message, true); }
-function modified() { dirty = true; notice('Unsaved changes'); }
+function modified(){
+  dirty=true;editRevision++;notice('Unsaved changes');clearTimeout(saveTimer);
+  if((tab==='Campaign'&&campaign.id)||(tab==='Brand kit'&&kit.id)||(['Production','Episode'].includes(tab)&&project?.id))
+    saveTimer=setTimeout(()=>{autosaving=autosaving.then(autosave).catch(report);},1000);
+}
+async function autosave(){
+  if(busy||!dirty)return;
+  const revision=editRevision;
+  if(tab==='Production'&&project.production){
+    const v=project.production;
+    const saved=await api('projects/'+project.id+'/production',{op:'save',revision:v.revision??0,cover:v.cover,intro:project.settings.introCard,outro:project.settings.endCard,filename:v.filename,formats:v.exports});
+    v.revision=saved.production.revision;project.productionUndo=saved.productionUndo;project.updatedAt=saved.updatedAt;
+  }else if(tab==='Episode'&&project?.id&&project.episode){
+    const saved=await api('projects/'+project.id,{episode,name:episode.title,importEpisodeCues,episodeDelivery:{aspect:project.settings.aspect,quality:project.settings.quality}},'PATCH');
+    if(revision===editRevision){importEpisodeCues=false;project.production=saved.production;}
+  }else if(tab==='Brand kit'&&kit.id){
+    const saved=await api('series/kits',kit);kit.revision=saved.revision;await refresh();
+  }else if(tab==='Campaign'&&campaign.id){
+    const saved=await api('series/campaigns',campaign);campaign.revision=saved.revision;await refresh();
+  }else return;
+  if(revision===editRevision){dirty=false;notice('Saved locally');}
+}
 async function openEpisode(id) {
   project = id ? await api('projects/'+id) : { settings: { aspect:'vertical', quality:'draft' }, assets:[] };
   const number = Math.max(0,...episodes().map(p=>p.episode.number))+1;
@@ -264,8 +290,15 @@ async function openEpisode(id) {
   view.aspect = project.settings.aspect;
   tab = 'Episode'; dirty = !project.episode;
 }
+async function productionOp(input){
+  project=await api('projects/'+project.id+'/production',input);episode=project.episode;
+}
 async function save() {
-  if (tab === 'Campaign') {
+  clearTimeout(saveTimer);
+  if(tab==='Production'&&project.production){
+    const v=project.production;
+    await productionOp({op:'save',revision:v.revision??0,cover:v.cover,intro:project.settings.introCard,outro:project.settings.endCard,filename:v.filename,formats:v.exports});
+  } else if (tab === 'Campaign') {
     const saved = await api('series/campaigns',campaign);
     await refresh(); resetCampaign(saved.id);
   } else if (tab === 'Brand kit') {
@@ -273,10 +306,10 @@ async function save() {
     await refresh();
   } else if (tab === 'Episode') {
     const { aspect, quality } = project.settings;
+    const newProject=!project.id;
     if (!project.id) project = await api('projects',{ name:episode.title });
-    const latest = await api('projects/'+project.id);
-    project = await api('projects/'+project.id, { name:episode.title, episode, settings:{ ...latest.settings, aspect, quality, layout:latest.settings.layout && aspect!==latest.settings.aspect ? {...latest.settings.layout,custom:null} : latest.settings.layout } },'PATCH');
-    episode = project.episode;
+    project = await api('projects/'+project.id, { name:episode.title, episode, applySeriesDefaults:newProject, importEpisodeCues, episodeDelivery:{aspect,quality} },'PATCH');
+    importEpisodeCues=false;episode = project.episode;
     history.replaceState(null,'','/studio?project='+project.id);
     await refresh();
   }
@@ -293,25 +326,50 @@ async function files(type, items) {
   if (type === 'import') {
     if (dirty) await save();
     const input = JSON.parse(await items[0].text());
-    if (input.version !== 1 || !input.kit) throw new Error('Select a Series Studio v1 kit.');
+    if (![1,2].includes(input.version) || !input.kit) throw new Error('Select a Series Studio v1 kit.');
     kit = await api('series/kits',{...input.kit, id:undefined});
     await refresh(); dirty = false; notice('Imported a new kit'); return;
   }
   if (type === 'captions') {
     const cues = parseCaptions(await items[0].text());
-    episode.cues = cues;
+    episode.cues = cues;importEpisodeCues=true;
     if (!episode.transcript) episode.transcript = cues.map(c=>c.text).join('\n');
   } else {
     for (const file of items) {
-      const a = await api('series/assets?'+new URLSearchParams({name:file.name,type}),type==='logos'?await logoBytes(file):file);
+      const a = await api('series/assets?'+new URLSearchParams({name:file.name,type}),type==='logos'?await logoBytes(file):type==='backgrounds'?await backgroundBytes(file):file);
       data.assets.push(a);
-      kit[type].push(a.id);
+      if(type==='backgrounds'){if(kit.production)kit.production.outroBackground=a.id;}else kit[type].push(a.id);
       modified();
     }
   }
   modified();
 }
 async function action(act,id) {
+  if(act==='update-preset'){
+    const s=data.presets.find(x=>x.id===campaign.presetId);
+    await api('series/presets',{...s,...campaign.defaults});await refresh();notice('Updated reusable preset');return;
+  }
+  if(act==='auto-motion'){if(dirty)await save();await productionOp({op:'motion'});notice('Zooms added. Review them in the camera motion editor.');return;}
+  if(act==='enable-prefs'){kit.production=structuredClone(data.kits.find(k=>k.production).production);for(const k of Object.keys(kit.production.variants))kit.production.variants[k]='';kit.production.introBackground=kit.production.outroBackground='';modified();return;}
+  if(act==='copy-preset'||act==='snapshot-preset'){
+    const name=prompt('Name this reusable production preset');if(!name?.trim())return;
+    if(dirty)await save();
+    if(act==='snapshot-preset')await api('projects/'+project.id+'/production',{op:'preset',name});
+    else {const old=data.presets.find(s=>s.id===campaign.presetId);const saved=await api('series/presets',{...old,...campaign.defaults,name,id:undefined});campaign.presetId=saved.id;modified();}
+    await refresh();notice('Preset saved');return;
+  }
+  if(act==='cover-guides'){if(dirty)await save();coverGuides=!coverGuides;return;}
+  if(act==='apply-production'){
+    if(project.production&&!confirm('Apply the current series layout, typography and card defaults to this episode? You can undo this change.'))return;
+    if(dirty)await save();await productionOp({op:'apply'});notice('Applied series defaults');return;
+  }
+  if(act==='undo-production'||act==='redo-production'){if(dirty)await save();await productionOp({op:act.split('-')[0]});return;}
+  if(['delivery','retry-format','cancel-format','reload-jobs'].includes(act)){
+    if(dirty)await save();
+    if(act==='delivery'||act==='retry-format')await productionOp({op:'batch',formats:act==='delivery'?project.production.exports:[id],filename:project.production.filename});
+    if(act==='cancel-format')await api('projects/'+project.id+'/jobs/'+id+'/cancel',{});
+    project=await api('projects/'+project.id);episode=project.episode;return;
+  }
   if (act === 'discard') {
     dirty = false;
     location.reload();
@@ -320,7 +378,7 @@ async function action(act,id) {
   if (act === 'save') return save();
   if (act === 'open') { await save(); location.href = '/?project='+project.id; return; }
   if (act === 'export') {
-    const url = URL.createObjectURL(new Blob([JSON.stringify({ version:1,kit },null,2)],{type:'application/json'}));
+    const url = URL.createObjectURL(new Blob([JSON.stringify({ version:kit.production?2:1,kit },null,2)],{type:'application/json'}));
     const a = document.createElement('a');
     a.download = 'brand-kit.json'; a.href = url; a.click(); setTimeout(()=>URL.revokeObjectURL(url),10000); return;
   }
@@ -330,6 +388,7 @@ async function action(act,id) {
     case 'tab':
       tab = id;
       if (id === 'Brand kit') kit = structuredClone(kitFor());
+      if(id==='Production'&&project?.id){project=await api('projects/'+project.id);episode=project.episode;}
       if (id === 'Episode' && project?.id) await openEpisode(project.id);
       if (id === 'Queue' || id === 'Campaign') await refresh();
       return;
@@ -379,7 +438,7 @@ async function perform(fn) {
   const previous = tab, previousProject = project?.id, scrollY = window.scrollY;
   $('#studio').inert = true;
   try {
-    await fn();
+    clearTimeout(saveTimer);await autosaving;await fn();
     render();
     if (tab === previous) {
       document.querySelectorAll('details').forEach((d,i)=>{ d.open = !!open[i]; });
@@ -402,6 +461,7 @@ $('#studio').addEventListener('input', ({target:el}) => {
     o.index = Number(el.value);
     o.assetId = project.settings.broll[o.index].assetId;
   } else if (el.value === '' && Object.hasOwn(formats,key)) delete o[key];
+  else if(tab==='Production' && o===project.production?.cover && type==='number' && el.value==='' && key!=='frame')o[key]=null;
   else o[key] = type === 'checkbox'?el.checked:type === 'number'?Number(el.value):el.value;
   if (o !== view) modified();
   if (key === 'aspect') { view.aspect = el.value; render(); }
@@ -409,6 +469,10 @@ $('#studio').addEventListener('input', ({target:el}) => {
 });
 $('#studio').addEventListener('change', ({target:el}) => {
   const {choose, file, pick, partner, override} = el.dataset;
+  if(el.dataset.deliveryFormat||el.dataset.kitFormat){
+    const list=el.dataset.kitFormat?kit.production.formats:project.production.exports,key=el.dataset.kitFormat||el.dataset.deliveryFormat;
+    if(el.checked)list.push(key);else list.splice(list.indexOf(key),1);modified();return;
+  }
   if (pick) { if (el.checked) selected.add(pick); else selected.delete(pick); return; }
   if (partner) {
     episode.partnerLogos = el.checked ? [...episode.partnerLogos,partner] : episode.partnerLogos.filter(id=>id!==partner);
@@ -427,6 +491,14 @@ $('#studio').addEventListener('change', ({target:el}) => {
   if (file && el.files.length) perform(()=>files(file,[...el.files]));
   if (choose) perform(async()=>{
     if (['campaign','kit','attach'].includes(choose) && dirty) await save();
+    if(choose==='variant'){if(dirty)await save();await productionOp({op:'switch',aspect:el.value});}
+    if(choose==='series-preset'){
+      campaign.presetId=el.value;const s=data.presets.find(p=>p.id===el.value);
+      campaign.defaults=s?Object.fromEntries(['seriesLabel','cta','subtitle','zoom','format'].map(k=>[k,s[k]])):{};modified();
+    }
+    if(choose==='default-captions'){campaign.defaults.captionPreset=el.value;if(el.value)campaign.defaults.captionStyle={...studioPresets[el.value]};else delete campaign.defaults.captionStyle;modified();}
+    if(choose==='kit-captions'){kit.production.captionPreset=el.value;kit.production.captionStyle={...studioPresets[el.value]};modified();}
+    if(choose==='kit-revision'&&el.value!==''){kit={...structuredClone(data.kitHistory[kit.id][Number(el.value)]),revision:kit.revision};modified();}
     if (choose === 'campaign') resetCampaign(el.value);
     if (choose === 'kit') kit = structuredClone(data.kits.find(k=>k.id===el.value));
     if (choose === 'attach' && el.value) await openEpisode(el.value);
@@ -440,6 +512,7 @@ $('#studio').addEventListener('change', ({target:el}) => {
     if (choose === 'aspect') view.aspect = el.value;
   });
 });
+
 window.addEventListener('beforeunload', e=>{ if (dirty) { e.preventDefault(); e.returnValue = ''; } });
 async function boot() {
   token = (await api('status')).token;
@@ -450,6 +523,9 @@ async function boot() {
   if (p?.episode) await openEpisode(id);
   render();
   setInterval(async()=>{
+    if(tab==='Production' && !busy&&!dirty&&project.jobs.some(j=>['queued','running'].includes(j.status))&&!$('#studio').contains(document.activeElement)){
+      const id=project.id;try{const next=await api('projects/'+id);if(tab==='Production'&&project.id===id&&!busy&&!dirty){project=next;episode=next.episode;render();}}catch(error){report(error);}return;
+    }
     if (tab !== 'Queue' || busy || !episodes().some(p=>['running','queued'].includes(p.latestJob?.status))) return;
     try {
       const next = (await api('projects')).projects;

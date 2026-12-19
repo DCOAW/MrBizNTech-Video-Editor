@@ -1,3 +1,4 @@
+import {captionBox,validateStudio,reliable,dropTiming,extraStyle,words,splitCue,mergeCues} from './caption-studio.mjs';
 import { rect } from './canvas-layout.mjs';
 // Shared by the browser preview and the offline Canvas renderer.
 import { fonts } from './overlay-design.mjs';
@@ -26,7 +27,7 @@ export function validateCaptions(track, assets) {
   const num = (n,min,max) => Number.isInteger(n) && n>=min && n<=max;
   if (track?.overlayOffset !== undefined && !num(track.overlayOffset,0,25))
     throw new Error('Choose an overlay offset from 0 to 25 percent.');
-  if (typeof track?.enabled !== 'boolean' || !s || typeof s.font!=='string' || !Object.hasOwn(fonts,s.font) ||
+  if (typeof track?.enabled !== 'boolean' || !s || typeof s.font!=='string' || !(s.font==='arial'||Object.hasOwn(fonts,s.font)) ||
     !num(s.size,24,130) || !num(s.lines,1,3) || !num(s.words,1,12) || !num(s.padding,0,40) ||
     !num(s.outline,0,10) || !num(s.shadow,0,12) || !num(s.opacity,0,100) ||
     !anchors.includes(s.position) || !['left','center','right'].includes(s.align) ||
@@ -40,43 +41,45 @@ export function validateCaptions(track, assets) {
   for (const [index,c] of cues.entries()) {
     if (!Number.isFinite(c?.start) || !Number.isFinite(c.end) || c.start < (cues[index-1]?.end ?? 0) ||
         c.end-c.start < .033-1e-8 || c.end>7200 || typeof c.text!=='string' || !c.text.trim() || c.text.length>250 ||
-        (c.starts !== undefined && (!Array.isArray(c.starts) || c.starts.length!==tokens(c).length ||
+        (c.starts !== undefined && (!Array.isArray(c.starts) || c.starts.length!==words(c).length ||
           !c.starts.every((v,i)=>Number.isFinite(v) && v>=(c.starts[i-1]??c.start) && v<c.end))))
       throw new Error('Check caption '+(index+1)+'. Use nonempty text and ordered times without overlaps.');
   }
-  return track;
+  validateStudio(track);return track;
 }
 
-const tokens = cue => cue.text.trim().split(/\s+/);
-export function starts(cue) {
-  const parts=tokens(cue);
-  return cue.starts ?? parts.map((_,i)=>cue.start+(cue.end-cue.start)*i/parts.length);
-}
+export const starts=c=>reliable(c)?c.starts:[];
 
-export function groupWords(words, limit, duration) {
+export function groupWords(input,limit,duration) {
   const cues=[];
-  for (const w of words) {
-    const text = (w.word ?? w.text ?? '').trim();
-    const start = Math.max(0,w.start), end = Math.min(duration,w.end);
-    if (!text || !Number.isFinite(start) || !Number.isFinite(end) || end<=start) continue;
-    const prev=cues.at(-1);
-    const parts=text.split(/\s+/);
-    const times=parts.map((_,i)=>start+(end-start)*i/parts.length);
-    if (prev && prev.starts.length+parts.length<=limit && start-prev.end<.5 && end-prev.start<=3.2 &&
-        !/[.!?]$/.test(prev.text) && prev.text.length+text.length<90) {
-      prev.text+=' '+text; prev.end=end; prev.starts.push(...times);
-    } else cues.push({start,end,text,starts:times});
+  for(const word of input){
+    const text=(word.word??word.text??'').trim(),start=Math.max(0,word.start),end=Math.min(duration,word.end);
+    if(!text||!Number.isFinite(start)||!Number.isFinite(end)||end<=start)continue;
+    const prev=cues.at(-1),one=words({text}).length===1;
+    if(prev&&one&&reliable(prev)&&start>=prev.end&&prev.starts.length<limit&&start-prev.end<.5&&end-prev.start<=3.2&&!/[.!?]$/.test(prev.text)&&prev.text.length+text.length<90){
+      prev.text+=' '+text;prev.end=end;prev.starts.push(start);prev.ends.push(end);
+    }else{
+      // Whisper may emit a phrase in one interval. Preserve its segment clock.
+      const cue={start,end,text};if(one)Object.assign(cue,{starts:[start],ends:[end],timingSource:'whisper'});
+      if(prev&&start<prev.end){prev.end=start;if(prev.ends)prev.ends[prev.ends.length-1]=start;if(!reliable(prev))dropTiming(prev);if(prev.end-prev.start<.033)cues.pop();}
+      cues.push(cue);
+    }
   }
   return cues;
 }
-
-export function regroup(cues, limit) {
-  return groupWords(cues.flatMap(c=>{
-    const timing=starts(c);
-    return tokens(c).map((text,n)=>({text,start:timing[n],end:timing[n+1]??c.end}));
-  }),limit,7200);
+export function regroup(cues,limit){
+  const result=[];
+  for(const c of cues){
+    if(!reliable(c)){result.push(structuredClone(c));continue;}
+    const prev=result.at(-1);
+    const canJoin=prev&&reliable(prev)&&c.start>=prev.end&&c.start-prev.end<.5&&c.end-prev.start<=3.2&&prev.text.length+c.text.length<240&&
+      !/[.!?]$/.test(prev.text)&&!!prev.hidden===!!c.hidden&&JSON.stringify(prev.style??{})===JSON.stringify(c.style??{});
+    let tail=canJoin?mergeCues(result.pop(),c):structuredClone(c);
+    while(words(tail).length>limit){const [head,next]=splitCue(tail,limit);result.push(head);tail=next;}
+    result.push(tail);
+  }
+  return result;
 }
-
 function place(zone,position,w,h) {
   const x=position.endsWith('left')?0:position.endsWith('right')?1:.5;
   const y=position.startsWith('top')?0:position.startsWith('bottom')?1:.5;
@@ -85,47 +88,59 @@ function place(zone,position,w,h) {
 
 export function drawCaptions(ctx,track,aspect,time,image,layout,alpha=1) {
   const {width,height}=ctx.canvas, zone=safeZone(width,height,aspect);
-  const {style:s,logo:l}=track;
-  const cue=track.enabled && track.cues.find(c=>time>=c.start && time<c.end);
+  const {logo:l}=track;
+  const cue=track.enabled && track.cues.find(c=>!c.hidden&&time>=c.start && time<c.end);
   const unit=Math.min(width,height)/1080;
-  const region=layout?.captionRegion && layout.layers.find(p=>p.id==='lower');
-  if (cue && (!region||region.visible)) {
+  const region=captionBox(track,layout);
+  if (cue && region?.visible!==false) {
     const bounds=region?rect(region,width,height):zone;
     ctx.save();
-    const words=tokens(cue).map(w=>s.uppercase?w.toUpperCase():w);
-    const active=s.highlight ? starts(cue).findLastIndex(t=>t<=time) : -1;
-    const pad=Math.min(s.padding*unit,bounds.w/4,bounds.h/4), max=bounds.w-2*pad;
-    let rows, size=s.size*unit, gap;
-    do {
-      rows=[{parts:[],w:0}];
-      ctx.font=size+'px series-'+s.font;
-      gap=ctx.measureText(' ').width;
-      for (const [i,text] of words.entries()) {
-        const w=ctx.measureText(text).width;
-        let row=rows.at(-1);
-        if (row.parts.length && row.w+gap+w>max) {
-          row={parts:[],w:0}; rows.push(row);
-        }
-        row.w+=w+(row.parts.length?gap:0);
-        row.parts.push({text,i,w});
+    const s={...extraStyle,...track.style,...cue.style},parts=words(cue).map(w=>s.uppercase?w.toUpperCase():w);
+    const active=(s.highlight||s.animation==='active')&&reliable(cue)?cue.starts.findIndex((t,i)=>time>=t&&time<cue.ends[i]):-1;
+    const pad=Math.min(s.padding*unit,bounds.w/4,bounds.h/4),max=Math.max(.1,Math.min(bounds.w-2*pad,(cue.style?.maxWidth??track.style.maxWidth??Infinity)*unit));
+    const marks=parts.map((_,i)=>cue.marks?.findLast(m=>m.from<=i&&i<m.to));
+    let rows,size=s.size*unit,gap;
+    const weight=i=>marks[i]?.bold?Math.max(800,s.weight):s.weight;
+    const family=i=>s.font==='arial'&&weight(i)<700?'arialRegular':s.font;
+    const font=i=>weight(i)+' '+size+'px series-'+family(i);
+    do{
+      rows=[{parts:[],w:0}];ctx.font=font(0);gap=ctx.measureText(' ').width+s.spacing*unit;
+      for(const [i,text] of parts.entries()){
+        ctx.font=font(i);
+        ctx.letterSpacing=s.spacing*unit+'px';
+        const w=ctx.measureText(text).width;let row=rows.at(-1);
+        if(row.parts.length&&row.w+gap+w>max){row={parts:[],w:0};rows.push(row);}
+        row.w+=w+(row.parts.length?gap:0);row.parts.push({text,i,w});
       }
-      if (rows.length<=s.lines && rows.every(r=>r.w<=max) && rows.length*size*1.22+2*pad<=bounds.h) break;
+      if(rows.length<=s.lines&&rows.every(r=>r.w<=max)&&rows.length*size*s.leading+2*pad<=bounds.h)break;
       size*=.94;
-    } while(size>.1);
-    const w=Math.max(...rows.map(r=>r.w)), line=size*1.22;
-    const [x,y]=place(bounds,s.position,w+pad*2,line*rows.length+pad*2);
-    ctx.fillStyle=s.background; ctx.globalAlpha=alpha*s.opacity/100;
-    ctx.fillRect(x,y,w+pad*2,line*rows.length+pad*2);
-    ctx.globalAlpha=alpha; ctx.textBaseline='middle'; ctx.lineJoin='round';
-    ctx.strokeStyle='#080808'; ctx.lineWidth=s.outline*2*unit;
-    ctx.shadowColor='#000'; ctx.shadowOffsetY=s.shadow*unit; ctx.shadowBlur=s.shadow*unit;
+    }while(size>.1);
+    const w=Math.max(...rows.map(r=>r.w)),line=size*s.leading,h=line*rows.length;
+    const [x,y]=place(bounds,track.placement&&track.placement!=='inherit'?'center':s.position,w+pad*2,h+pad*2);
+    const phase=Math.min(1,(time-cue.start)/s.motionDuration),out=Math.min(1,(cue.end-time)/s.motionDuration);
+    const opacity=alpha*(s.animation==='fade'?1-s.intensity*(1-Math.min(phase,out)):1);
+    if(s.animation==='slide')ctx.translate(0,(1-phase)*s.intensity*size*.6);
+    if(s.animation==='pop'){const k=1-(1-phase)**2*.22*s.intensity,cx=x+w/2+pad,cy=y+h/2+pad;ctx.translate(cx,cy);ctx.scale(k,k);ctx.translate(-cx,-cy);}
+    if(s.animation==='reveal'){ctx.beginPath();ctx.rect(x-2*unit,y-2*unit,(w+2*pad+4*unit)*(1-s.intensity*(1-phase)),h+2*pad+4*unit);ctx.clip();}
+    ctx.fillStyle=s.background;ctx.globalAlpha=opacity*s.opacity/100;
+    ctx.beginPath();ctx.roundRect(x,y,w+2*pad,h+2*pad,Math.min(s.radius*unit,(h+2*pad)/2,(w+2*pad)/2));ctx.fill();
+    ctx.globalAlpha=opacity;ctx.textBaseline='middle';ctx.lineJoin='round';
+    ctx.shadowColor='#000';ctx.shadowOffsetY=s.shadow*unit;ctx.shadowBlur=s.shadow*unit;
     rows.forEach((row,n)=>{
       let left=x+pad+(w-row.w)*({left:0,center:.5,right:1}[s.align]);
       const mid=y+pad+(n+.5)*line;
-      for (const part of row.parts) {
-        ctx.fillStyle=part.i===active?s.accent:s.color;
-        if (s.outline) ctx.strokeText(part.text,left,mid);
-        ctx.fillText(part.text,left,mid); left+=part.w+gap;
+      for(const part of row.parts){
+        const m=marks[part.i];ctx.save();ctx.font=font(part.i);
+        if(m?.animate){const k=1+.1*s.intensity*Math.sin(Math.PI*phase);ctx.translate(left,mid);ctx.scale(k,k);ctx.translate(-left,-mid);}
+        if(m?.background){ctx.fillStyle=m.background;ctx.fillRect(left,mid-line/2,part.w,line);}
+        if(m?.italic){ctx.translate(left,mid);ctx.transform(1,0,-.20,1,0,0);ctx.translate(-left,-mid);}
+        const fill=part.i===active?s.accent:m?(m.color??s.keyword):s.color;
+        if(s.outline){ctx.strokeStyle='#080808';ctx.lineWidth=s.outline*2*unit;ctx.strokeText(part.text,left,mid);}
+        // Static bundled faces have a single native weight; add visible emphasis.
+        const baseline=family(part.i)==='arialRegular'?400:700;
+        const extra=Math.max(0,weight(part.i)-baseline);
+        if(extra){ctx.strokeStyle=fill;ctx.lineWidth=size*extra*.00014;ctx.strokeText(part.text,left,mid);}
+        ctx.fillStyle=fill;ctx.fillText(part.text,left,mid);ctx.restore();left+=part.w+gap;
       }
     });
     ctx.restore();

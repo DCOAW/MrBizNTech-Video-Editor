@@ -93,3 +93,18 @@ test('encoded layer timing, two undistorted logos, caption relocation and legacy
     assert.ok(white>5,'captions in moved region');
   }
 });
+
+test('independent delayed wipes and reveals share their export ticks, and topic links follow edits',async()=>{
+  const {emptyStudio,newLayer,brandTicks,resolveTopics,validateBrand}=await import('../editor/lib/brand-layers.mjs');
+  const {drawContent}=await import('../editor/lib/brand-draw.mjs');
+  const {createCanvas}=await import('@napi-rs/canvas');
+  const s=emptyStudio(),l=newLayer('panel');Object.assign(l,{start:0,end:3,box:{x:.1,y:.1,w:.8,h:.8},enter:'gradient wipe',enterDelay:.2,enterDuration:.4,exit:'text reveal',exitDuration:.6,exitDelay:.1});
+  l.style.background='#ffffff';s.layers=[l];validateBrand(s);
+  const c=createCanvas(100,100),ctx=c.getContext('2d'),pixel=(x,y)=>ctx.getImageData(x,y,1,1).data[3];
+  function paint(time){ctx.clearRect(0,0,100,100);drawContent(ctx,{branded:s},{time,duration:3,images:new Map(),aspect:'square'},null);}
+  paint(.05);assert.ok(pixel(50,50)<3);paint(.4);assert.ok(pixel(20,50)>240&&pixel(85,50)<10);paint(1.4);assert.equal(pixel(85,50),255);paint(2.95);assert.equal(pixel(50,50),0);
+  const ticks=brandTicks(s,3);assert.ok(ticks.has(10)&&ticks.has(79)&&!ticks.has(42));
+  const topic=newLayer('topic');topic.transcriptLink={first:'a',last:'b'};s.layers.push(topic);
+  const linked=resolveTopics(s,[{id:'a',start:1,end:2},{id:'b',start:2,end:4}]);
+  assert.equal(linked.layers[1].start,1);assert.equal(linked.layers[1].end,4);assert.equal(topic.start,0);
+});

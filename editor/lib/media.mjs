@@ -1,4 +1,5 @@
-import {ownsCaptions} from './brand-draw.mjs';
+import {headlineFace} from './caption-face.mjs';
+import {precisionProject,ownsCaptions} from './brand-draw.mjs';
 import {layoutPlates,composeFootage} from './layout-render.mjs';
 import { retimeSrt } from './sections.mjs';
 import { zoomFilter } from './zoom.mjs';
@@ -59,6 +60,10 @@ export async function checkTools() {
 }
 
 const ff = ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-filter_complex_threads', '1'];
+function cardFades(card,length,alpha){
+  const d=Math.min(.35,length/2),suffix=':d='+d+(alpha?':alpha=1':'');
+  return (card.entrance==='fade'?',fade=t=in:st=0'+suffix:'')+(card.exit==='fade'?',fade=t=out:st='+(length-d)+suffix:'');
+}
 const sec = value => Number(value.toFixed(6)).toString();
 
 // Both the text and its fitted box use drawtext's coordinates and alpha.
@@ -76,7 +81,7 @@ export function overlayWidth({appearance,lines}) {
   // Printable ASCII advances are rounded up from the bundled TTF metrics,
   // in hundredths of an em. Reserve a full wide glyph for other characters.
   const widthInEms = line => [...line].reduce((sum, character) =>
-    sum + (fontWidths[appearance.font][character.codePointAt(0) - 32] ?? 110) / 100, 0);
+    sum + ((fontWidths[appearance.font]??fontWidths.serif)[character.codePointAt(0) - 32] ?? 110) / 100, 0);
   return appearance.legacy ? 1.1 * Math.max(...lines.map(line => [...line].length))
     : Math.max(1, ...lines.map(widthInEms));
 }
@@ -93,7 +98,7 @@ async function overlayFilters(item, { width, height }, dir, index, animate = fal
 
   const font = fonts[appearance.font].file;
   // Relative, controlled names also work when the project path contains filter punctuation.
-  await copyFile(fileURLToPath(new URL('../fonts/' + font, import.meta.url)), join(dir, font));
+  await copyFile(appearance.font==='editorial'?headlineFace:fileURLToPath(new URL('../fonts/' + font, import.meta.url)), join(dir, font));
   const fitted = Boolean(appearance.padding);
   const motion = animate && appearance.motion ? motionExpressions(item, width, height) : { x: '', y: '', alpha: '' };
   const shift = zone && motion.y ? `+clip(0${motion.y},${min-top},${max-top})` : motion.y;
@@ -151,6 +156,12 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
   const layout=plan.settings.layout, alpha=layout?.codec==='mov';
   const ext=alpha?'mov':'mp4';
   const encode=alpha?['-c:v','qtrle','-pix_fmt','argb']:['-c:v','libx264','-preset','ultrafast','-crf','20'];
+  const cameraActive=plan.settings.zoom?.events?.some(e=>e.enabled!==false);
+  if(plan.captionTrack?.enabled||cameraActive){
+    const filters=await run('ffmpeg',['-hide_banner','-filters'],{signal});
+    if(cameraActive&&!/\bperspective\b/.test(filters))throw Error('Camera motion needs the FFmpeg perspective filter. Use a full FFmpeg build on PATH or disable the sequences.');
+    if(plan.captionTrack?.enabled&&!/\boverlay\b/.test(filters))throw Error('Caption compositing requires the FFmpeg overlay filter. Install a full FFmpeg build, put its bin directory first on PATH, and restart the editor.');
+  }
   if(layout){
     await layoutPlates(plan,dir,source);
     // Older asset records predate display dimensions. FFmpeg auto-rotates before
@@ -247,13 +258,13 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
   // Composite picture only, after transitions and before captions and titles.
   // The original audio graph and edit length never depend on the cutaways.
   let picture = '0:v:0';
-  const moves = layout ? [] : plan.settings.zoom?.events ?? [];
+  const moves = layout ? [] : (plan.settings.zoom?.events??[]).filter(e=>e.enabled!==false);
   if (moves.length || plan.broll?.length) {
     // AAC priming can leave the last frame just short of a full tick.
     filters.push(`[0:v]setpts=PTS-STARTPTS,fps=30,tpad=stop_mode=clone:stop=1,trim=end_frame=${Math.round(plan.duration * 30)}[base]`);
     picture = '[base]';
     if (moves.length) {
-      filters.push('[base]'+moves.map(zoomFilter).join(',')+'[camera]');
+      filters.push('[base]'+moves.map(e=>zoomFilter(e)).join(',')+'[camera]');
       picture = '[camera]';
     }
     for (const [i, cut] of (plan.broll ?? []).entries()) {
@@ -276,6 +287,12 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
       picture = `[placed${i}]`;
     }
   }
+  let plateInput;
+  function compositeBrand(){
+    if(plateInput===undefined)return;
+    if(picture==='0:v:0'){filters.push('[0:v]setpts=PTS-STARTPTS[main]');picture='[main]';}
+    filters.push(`${picture}[${plateInput}:v]overlay=repeatlast=1${alpha?':format=auto':''}[branded]`);picture='[branded]';
+  }
   const layerDir = join(dir, 'layers');
   if (studio || plan.captionTrack || settings.branded?.layers.length) {
     await mkdir(layerDir, { recursive:true });
@@ -293,12 +310,7 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
       throw error;
     }
     args.push('-protocol_whitelist', 'file', '-f', 'concat', '-safe', '0', '-i', 'layers/layers.ffconcat');
-    if (picture === '0:v:0') {
-      filters.push('[0:v]setpts=PTS-STARTPTS[main]');
-      picture = '[main]';
-    }
-    filters.push(`${picture}[${input++}:v]overlay=repeatlast=1${alpha?':format=auto':''}[branded]`);
-    picture = '[branded]';
+    plateInput=input++;if(!precisionProject(settings))compositeBrand();
   }
   const videoFilters = [];
   // Joined MP4s can begin a fraction of a frame after zero due to AAC priming.
@@ -323,6 +335,7 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     filters.push(inputLabel + videoFilters.join(',') + '[finished]');
     picture = '[finished]';
   }
+  if(precisionProject(settings))compositeBrand();
   let audio = '[out]';
   const storyFrames = plan.cleanup?.frames ?? Math.round(plan.duration*30);
   if (plan.cleanup) {
@@ -332,15 +345,24 @@ export async function renderProject({ project, plan, projectDir, jobId, onUpdate
     filters.push(`[out]aresample=48000,asetnsamples=n=1600:p=1,aselect='not(${skip})',asetpts=N/SR/TB[cutmix]`);
     picture='[cutvideo]'; audio='[cutmix]';
   }
+  const intro=settings.introCard;
+  if(intro?.enabled){
+    const file=join(dir,'intro-card.png'),length=Math.min(storyFrames/30,intro.seconds);
+    await writeFile(file,await endCardImage({...plan,settings:{...settings,endCard:intro}},intro.logoId&&source(intro.logoId),intro.backgroundId&&source(intro.backgroundId)));
+    args.push('-loop','1','-framerate','30','-t',sec(length),'-i',file);
+    const fades=cardFades(intro,length,true);
+    filters.push('['+(input++)+':v]format=rgba'+fades+'[introplate]');
+    filters.push((picture==='0:v:0'?'[0:v]':picture)+"[introplate]overlay=eof_action=pass:enable='lt(t,"+sec(length)+")'[introcomposite]");picture='[introcomposite]';
+  }
   const card = settings.endCard;
   const exportDuration = plan.exportDuration ?? plan.duration;
   if (card?.enabled) {
     const file = join(dir,'end-card.png');
-    await writeFile(file, await endCardImage(plan,source(card.logoId),card.backgroundId && source(card.backgroundId)));
+    await writeFile(file, await endCardImage(plan,card.logoId&&source(card.logoId),card.backgroundId && source(card.backgroundId)));
     args.push('-loop','1','-framerate','30','-t',String(card.seconds),'-i',file);
     const base = picture === '0:v:0' ? '[0:v]' : picture;
     filters.push(base+'fps=30,tpad=stop_mode=clone:stop=1,trim=end_frame='+storyFrames+',setpts=PTS-STARTPTS,setsar=1[story]');
-    filters.push('['+input+':v]format='+(alpha?'argb':'yuv420p')+',setsar=1[card]');
+    filters.push('['+input+':v]format='+(alpha?'argb':'yuv420p')+',setsar=1'+cardFades(card,card.seconds,false)+'[card]');
     if (card.transition && card.transition !== 'cut') {
       // Animate during the first half-second of card time using the final source frame.
       filters.push('[story]split[body][tail]');

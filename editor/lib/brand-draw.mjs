@@ -1,5 +1,5 @@
 import {rect,guideRects,fitSource,paintSource} from './canvas-layout.mjs';
-import {worldBox,activeAt} from './brand-layers.mjs';
+import {worldBox,activeAt,phaseSpec,phaseValue,resolveTopics} from './brand-layers.mjs';
 import {newCaptions,drawCaptions} from './captions.mjs';
 
 export const ownsCaptions=(s,ep)=>s?.layers.some(l=>l.kind==='captions'&&(!l.episodes.length||l.episodes.includes(ep)));
@@ -94,16 +94,20 @@ function paintText(ctx,l,b,unit,layout){
 }
 function motion(ctx,l,b,t,duration){
   const end=Math.min(l.end??duration,duration);
-  const sec=Math.min(l.motionSeconds,(end-l.start)/2);
   ctx.globalAlpha*=l.opacity;
-  for(const [effect,phase] of [[l.enter,t-l.start],[l.exit,end-t]]){
-    if(effect==='still'||sec<=0||phase>=sec)continue;
-    const u=Math.max(0,phase/sec),k=1-(1-u)**2;
+  let wipe=1;
+  for(const side of ['enter','exit']){
+    const effect=l[side];if(effect==='still')continue;
+    const k=phaseValue(phaseSpec(l,side,l.start,end),side==='enter'?t-l.start:end-t);
+    if(k>=1)continue;
+    if(effect==='gradient wipe'){wipe=Math.min(wipe,k);continue;}
+    if(effect==='text reveal'){ctx.beginPath();ctx.rect(b.x,b.y,b.w*k,b.h);ctx.clip();continue;}
     ctx.globalAlpha*=k;
-    if(effect==='rise')ctx.translate(0,b.h*.28*(1-k));
-    if(effect==='slide')ctx.translate(-b.w*.2*(1-k),0);
-    if(effect==='zoom'){ctx.translate(b.x+b.w/2,b.y+b.h/2);ctx.scale(.8+.2*k,.8+.2*k);ctx.translate(-b.x-b.w/2,-b.y-b.h/2);}
+    const delta={rise:[0,.28],slide:[-.2,0],'from top':[0,-1],'from bottom':[0,1],'from left':[-1,0],'from right':[1,0]}[effect];
+    if(delta)ctx.translate(b.w*delta[0]*(1-k),b.h*delta[1]*(1-k));
+    if(effect==='zoom'||effect==='scale reveal'){ctx.translate(b.x+b.w/2,b.y+b.h/2);ctx.scale(.8+.2*k,.8+.2*k);ctx.translate(-b.x-b.w/2,-b.y-b.h/2);}
   }
+  return wipe;
 }
 function panel(ctx,l,b,unit){
   const s=l.style,cta=l.kind==='cta',style=l.ctaStyle;
@@ -119,26 +123,38 @@ function panel(ctx,l,b,unit){
   const border=Math.max(s.border,cta&&style==='outline'?3:0);
   if(border){ctx.strokeStyle=s.borderColor;ctx.lineWidth=border*unit;ctx.stroke();}
 }
+const buffers=new WeakMap();
+function wipeBuffer(canvas){
+  let plate=buffers.get(canvas);
+  if(!plate){plate=canvas.ownerDocument?canvas.ownerDocument.createElement('canvas'):new canvas.constructor(canvas.width,canvas.height);buffers.set(canvas,plate);}
+  if(plate.width!==canvas.width)plate.width=canvas.width;
+  if(plate.height!==canvas.height)plate.height=canvas.height;
+  const ctx=plate.getContext('2d');ctx.clearRect(0,0,plate.width,plate.height);return ctx;
+}
 // Call once per frame after Series graphics and the legacy watermark. Rectangles
 // use the same coordinate system in both previews and the exported alpha track.
-export function drawBrand(ctx,s,{layout,time,duration,episode,images,track,cues=[],aspect='vertical',exporting=false}){
+export function drawBrand(output,s,{layout,time,duration,episode,images,track,cues=[],aspect='vertical',exporting=false,beforeCTA}){
   const warnings=[],occupied=[];if(!s)return warnings;
-  const {width:w,height:h}=ctx.canvas,u=Math.min(w,h)/1080;
+  const {width:w,height:h}=output.canvas,u=Math.min(w,h)/1080;
   const safe=layout&&!exporting?guideRects(layout,w,h):[];
   if(layout&&!exporting)for(const item of layout.layers){
     if(item.visible&&(item.text||item.assetId))occupied.push({...rect(item,w,h),name:'layout '+item.id});
   }
+  let pending=beforeCTA;
   for(const l of s.layers){
+    if(pending&&l.kind==='cta'){pending();pending=null;}
     if(!activeAt(l,time,episode))continue;
     const bounds=worldBox(s,l,layout),b=rect(bounds,w,h);
     if(l.kind==='captions'&&!((track?.enabled?track.cues:cues).some(c=>c.start<=time&&time<c.end)))continue;
-    ctx.save();motion(ctx,l,b,time,duration);
+    const masked=l.enter==='gradient wipe'||l.exit==='gradient wipe';
+    const ctx=masked?wipeBuffer(output.canvas):output;
+    ctx.save();const wipe=motion(ctx,l,b,time,duration);
     if(l.kind==='logo'){
       const img=images.get(l.assetId);
       if(img)paintSource(ctx,img,fitSource(img.width,img.height,b,'contain'));
     }else if(l.kind==='captions'){
       const cap=track?.enabled?track:{...newCaptions(),enabled:true,cues};
-      drawCaptions(ctx,{...cap,logo:{...cap.logo,id:''}},aspect,time,null,{captionRegion:true,layers:[{...bounds,id:'lower',visible:true}]},ctx.globalAlpha);
+      drawCaptions(ctx,{...cap,logo:{...cap.logo,id:''}},aspect,time,null,cap.placement&&cap.placement!=='inherit'?layout:{captionRegion:true,layers:[{...bounds,id:'lower',visible:true}]},ctx.globalAlpha);
     }else{
       panel(ctx,l,b,u);
       if(textKinds(l)){
@@ -152,6 +168,13 @@ export function drawBrand(ctx,s,{layout,time,duration,episode,images,track,cues=
       }
     }
     ctx.restore();
+    if(masked){
+      if(wipe<1){
+        const edge=b.x+b.w*(wipe*1.16-.16),feather=Math.max(1,b.w*.16),g=ctx.createLinearGradient(edge,0,edge+feather,0);
+        g.addColorStop(0,'white');g.addColorStop(1,'transparent');ctx.save();ctx.globalCompositeOperation='destination-in';ctx.fillStyle=g;ctx.fillRect(0,0,w,h);ctx.restore();
+      }
+      output.drawImage(ctx.canvas,0,0);
+    }
     if(!exporting&&(textKinds(l)||l.kind==='logo'&&l.assetId)){
       for(const a of occupied)if(b.x<a.x+a.w&&b.x+b.w>a.x&&b.y<a.y+a.h&&b.y+b.h>a.y)warnings.push(l.name+' overlaps '+a.name+'.');
       if(b.x<0||b.y<0||b.x+b.w>w+1||b.y+b.h>h+1)warnings.push(l.name+' crosses the canvas edge.');
@@ -159,5 +182,22 @@ export function drawBrand(ctx,s,{layout,time,duration,episode,images,track,cues=
       occupied.push({...b,name:l.name});
     }
   }
-  return warnings;
+  pending?.();return warnings;
+}
+
+export function precisionProject(settings){
+  return settings.zoom?.events?.some(e=>e.peakTime!==undefined)||settings.branded?.layers.some(l=>l.transcriptLink||['enter','exit'].some(k=>l[k+'Duration']!==undefined||l[k+'Delay']!==undefined||l[k+'Ease']!==undefined||!['still','fade','rise','slide','zoom'].includes(l[k])));
+}
+export function drawContent(ctx,settings,opts,logo){
+  const {track,aspect,time,layout,episode}=opts;
+  const s=opts.exporting?settings.branded:resolveTopics(settings.branded,track?.cues),owns=ownsCaptions(s,episode);
+  if(!precisionProject(settings)||!s){
+    if(track)drawCaptions(ctx,owns?{...track,enabled:false}:track,aspect,time,logo,layout);
+    return drawBrand(ctx,s,opts);
+  }
+  // Preserve user order within each pass. Ordinary speech occupies the same pass as a branded captions layer.
+  const rank=l=>l.kind==='cta'?2:l.kind==='captions'?1:0;
+  if(track?.logo.id)drawCaptions(ctx,{...track,enabled:false},aspect,time,logo,layout);
+  const beforeCTA=track&&!owns?()=>drawCaptions(ctx,{...track,logo:{...track.logo,id:''}},aspect,time,null,layout):null;
+  return drawBrand(ctx,{...s,layers:s.layers.slice().sort((a,b)=>rank(a)-rank(b))},{...opts,beforeCTA});
 }
