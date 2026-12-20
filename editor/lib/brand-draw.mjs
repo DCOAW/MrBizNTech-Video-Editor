@@ -73,7 +73,7 @@ function textBlock(ctx,l,box,unit){
 function paintText(ctx,l,b,unit,layout){
   const s=l.style,align={left:0,center:.5,right:1}[s.align],rows=layout.rows.slice(0,s.lines);
   let y=b.y+Math.max(layout.pad,(b.h-layout.h)/2);
-  ctx.textBaseline='middle';ctx.lineJoin='round';
+  ctx.textAlign='left';ctx.textBaseline='middle';ctx.lineJoin='round';
   ctx.shadowColor=s.shadowColor;ctx.shadowBlur=s.shadow*unit;ctx.shadowOffsetY=s.shadow*unit/2;
   for(const r of rows){
     ctx.font=r.font;const start=b.x+layout.pad+(b.w-layout.pad*2-r.w)*align;
@@ -154,7 +154,7 @@ export function drawBrand(output,s,{layout,time,duration,episode,images,track,cu
       if(img)paintSource(ctx,img,fitSource(img.width,img.height,b,'contain'));
     }else if(l.kind==='captions'){
       const cap=track?.enabled?track:{...newCaptions(),enabled:true,cues};
-      drawCaptions(ctx,{...cap,logo:{...cap.logo,id:''}},aspect,time,null,cap.placement&&cap.placement!=='inherit'?layout:{captionRegion:true,layers:[{...bounds,id:'lower',visible:true}]},ctx.globalAlpha);
+      drawCaptions(ctx,{...cap,regionAlign:l.captionAlign,logo:{...cap.logo,id:''}},aspect,time,null,cap.placement&&cap.placement!=='inherit'?layout:{captionRegion:true,layers:[{...bounds,id:'lower',visible:true}]},ctx.globalAlpha);
     }else{
       panel(ctx,l,b,u);
       if(textKinds(l)){

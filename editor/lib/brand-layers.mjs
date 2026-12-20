@@ -94,6 +94,7 @@ export function validateBrand(s){
       ok((d===undefined||bounded(d,.03,10))&&(delay===undefined||bounded(delay,0,30))&&(curve===undefined||curve==='legacy'||Object.hasOwn(easings,curve)),'check entrance and exit duration, delay and easing.');
     }
     if(l.transcriptLink)ok(['headline','topic'].includes(l.kind)&&[l.transcriptLink.first,l.transcriptLink.last].every(v=>typeof v==='string'&&/^[\w-]{1,64}$/.test(v)),'invalid transcript link.');
+    ok(l.captionAlign===undefined||l.kind==='captions'&&['left','center','right'].includes(l.captionAlign),'check caption alignment.');
     const t=l.style;
     ok(t&&Object.hasOwn(fonts,t.font)&&Number.isInteger(t.weight)&&bounded(t.weight,100,900)&&bounded(t.size,4,400)&&bounded(t.spacing,-3,50)&&bounded(t.leading,.8,3)&&['left','center','right'].includes(t.align),'check text typography.');
     ok([t.color,t.background,t.accent,t.second,t.borderColor,t.strokeColor,t.shadowColor].every(hex)&&bounded(t.backgroundOpacity,0,1)&&bounded(t.padding,0,100)&&bounded(t.radius,0,150)&&bounded(t.border,0,25)&&bounded(t.stroke,0,16)&&bounded(t.shadow,0,50)&&bounded(t.maxWidth,1,100)&&typeof t.wrap==='boolean'&&Number.isInteger(t.lines)&&bounded(t.lines,1,30)&&typeof t.autoFit==='boolean','check panel, shadow and wrapping options.');
