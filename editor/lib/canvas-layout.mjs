@@ -1,6 +1,13 @@
 // Rectangles and crop insets use fractions of the canvas and source respectively.
 export const sizes={vertical:[1080,1920],landscape:[1920,1080],portrait:[1080,1350],square:[1080,1080]};
 export const layerNames={top:'Top clearance',logo:'Logo / series label',headline:'Headline',video:'Footage',lower:'Lower content',cta:'Call to action',bottom:'Bottom clearance'};
+export const textAlignments={left:'Left',center:'Center',right:'Right'};
+export const textLayerIds=['logo','headline','lower','cta'];
+export const alignmentFactor=align=>align==='center'?.5:align==='right'?1:0;
+export function alignLayoutText(layout,align){
+  if(!Object.hasOwn(textAlignments,align))throw Error('Choose left, center or right text alignment.');
+  for(const layer of layout.layers)if(textLayerIds.includes(layer.id)&&!layer.locked)layer.textAlign=align;
+}
 export const guideNames={reels:'Instagram Reels',profile:'Instagram profile',tiktok:'TikTok',facebook:'Facebook Reels',shorts:'YouTube Shorts',linkedin:'LinkedIn',custom:'Custom'};
 const guideDefaults={reels:[14,25,7,16,4/5],profile:[8,12,5,5,3/4],tiktok:[10,22,6,18,1],facebook:[12,22,6,16,4/5],shorts:[10,22,6,17,1],linkedin:[7,12,5,5,4/5],custom:[10,15,6,10,1]};
 export function newLayout(preset='full') {
@@ -11,7 +18,7 @@ export function newLayout(preset='full') {
     const wide=['top','video','bottom'].includes(id),full=id==='video'&&preset==='full';
     return {id,x:wide?0:80/1080,y:full?0:spans[i][0]/1920,w:wide?1:820/1080,
       h:full?1:(spans[i][1]-spans[i][0])/1920,visible:true,locked:id==='top'||id==='bottom',
-      text:'',color:'#ffffff',assetId:''};
+      text:'',color:'#ffffff',assetId:'',...(textLayerIds.includes(id)?{textAlign:'left'}:{})};
   });
   return {version:1,custom:null,codec:'mp4',layers,
     video:{fit:'contain',scale:1,flip:false,lockRatio:true,crop:{left:0,right:0,top:0,bottom:0}},
@@ -30,6 +37,10 @@ export function checkLayout(l) {
   check(['mp4','mov'].includes(l.codec),'choose an export codec.');
   check(Array.isArray(l.layers)&&l.layers.length===7&&new Set(l.layers.map(p=>p.id)).size===7,'invalid layer stack.');
   for(const p of l.layers)check(Object.hasOwn(layerNames,p.id)&&range(p.x,-1,1)&&range(p.y,-1,1)&&range(p.w,.005,2)&&range(p.h,.005,2)&&typeof p.visible==='boolean'&&typeof p.locked==='boolean'&&typeof p.text==='string'&&p.text.length<=200&&color(p.color)&&asset(p.assetId),'invalid layer bounds or content.');
+  for(const p of l.layers){
+    check(p.textAlign===undefined||textLayerIds.includes(p.id)&&Object.hasOwn(textAlignments,p.textAlign),'invalid text alignment.');
+    check(p.captionAlign===undefined||['headline','lower'].includes(p.id)&&Object.hasOwn(textAlignments,p.captionAlign),'invalid caption region alignment.');
+  }
   const {video:v,bg:b}=l;
   check(v&&['contain','cover','custom'].includes(v.fit)&&range(v.scale,.1,4)&&typeof v.flip==='boolean'&&typeof v.lockRatio==='boolean','invalid footage framing.');
   check(v.crop&&['top','bottom','left','right'].every(k=>range(v.crop[k],0,.95))&&v.crop.left+v.crop.right<=.98&&v.crop.top+v.crop.bottom<=.98,'crop must leave some footage.');
@@ -100,7 +111,19 @@ export function paintLayer(ctx,p,images) {
     const lines=p.text.split('\n'), lineH=box.h/lines.length;
     ctx.fillStyle=p.color;ctx.textBaseline='middle';
     ctx.font=Math.max(1,Math.min(lineH*.78,ctx.canvas.width*(p.id==='headline'?.077:.048)))+'px series-'+(p.id==='headline'?'archivo':'barlow');
-    lines.forEach((line,i)=>ctx.fillText(line,x,box.y+(i+.5)*lineH,w));
+    // Align each line inside the available text area, not the canvas or
+    // the logo's image box. Explicit width fitting avoids renderer-specific
+    // alignment of fillText's maxWidth and keeps long lines inside the layer.
+    ctx.textAlign='left';
+    const align=alignmentFactor(p.textAlign);
+    lines.forEach((line,i)=>{
+      const measured=ctx.measureText(line).width;
+      if(!measured)return;
+      const fitted=Math.min(measured,w);
+      const start=x+(w-fitted)*align;
+      ctx.save();ctx.translate(start,0);ctx.scale(fitted/measured,1);
+      ctx.fillText(line,0,box.y+(i+.5)*lineH);ctx.restore();
+    });
   }
   ctx.restore();
 }

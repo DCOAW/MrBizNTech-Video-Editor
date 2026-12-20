@@ -5,10 +5,13 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import {canvasEngine} from '../editor/lib/series-render.mjs';
-import {newLayout,checkLayout,paintLayout,dimensions,guideRects,rect} from '../editor/lib/canvas-layout.mjs';
+import {newLayout,checkLayout,paintLayout,paintLayer,alignLayoutText,dimensions,guideRects,rect} from '../editor/lib/canvas-layout.mjs';
 import {prepare} from '../editor/lib/series-plan.mjs';
 import {defaults,outputDimensions,validateSettings} from '../editor/lib/plan.mjs';
 import {renderProject,run,probe} from '../editor/lib/media.mjs';
+import {newCaptions,drawCaptions} from '../editor/lib/captions.mjs';
+import {newLayer,emptyStudio,validateBrand} from '../editor/lib/brand-layers.mjs';
+import {drawBrand} from '../editor/lib/brand-draw.mjs';
 import {createEditorApp} from '../editor/server.mjs';
 
 test('preset geometry, normalized coordinates, margins, independent layers and legacy dimensions',()=>{
@@ -27,6 +30,77 @@ test('preset geometry, normalized coordinates, margins, independent layers and l
   assert.throws(()=>checkLayout({...l,custom:[403,400]}),/even/);
 });
 
+// Measure visible light glyphs rather than relying on mocked Canvas calls.
+function ink(data,width,bounds){
+  let min=Infinity,max=-Infinity;
+  for(let y=bounds.y;y<bounds.y+bounds.h;y++)for(let x=bounds.x;x<bounds.x+bounds.w;x++){
+    const i=(y*width+x)*4;
+    if(data[i]>195&&data[i+1]>195&&data[i+2]>195&&data[i+3]>120){min=Math.min(x,min);max=Math.max(x,max);}
+  }
+  assert.ok(Number.isFinite(min),'Expected visible text');return {min,max,center:(min+max)/2};
+}
+function assertAligned(rows,x,w,tolerance=7){
+  assert.ok(Math.abs(rows[0].min-x)<tolerance,JSON.stringify(rows));
+  assert.ok(Math.abs(rows[1].center-(x+w/2))<tolerance,JSON.stringify(rows));
+  assert.ok(Math.abs(rows[2].max-(x+w))<tolerance,JSON.stringify(rows));
+  assert.ok(rows[0].center<rows[1].center&&rows[1].center<rows[2].center);
+}
+test('all static layout text aligns within its own bounds, preserving geometry and old left default',async()=>{
+  const {createCanvas}=await canvasEngine(),canvas=createCanvas(540,960),ctx=canvas.getContext('2d');
+  const l=newLayout('dny'),locked=l.layers.find(v=>v.id==='cta');locked.locked=true;
+  alignLayoutText(l,'center');assert.equal(locked.textAlign,'left');assert.equal(l.layers.find(v=>v.id==='headline').textAlign,'center');assert.equal(l.layers.find(v=>v.id==='video').textAlign,undefined);
+  assert.throws(()=>alignLayoutText(l,'middle'),/alignment/);
+  for(const id of ['logo','headline','lower','cta']){
+    const layer=l.layers.find(v=>v.id===id),box=rect(layer,540,960);
+    layer.text='HELLO\nHI';const original={...layer};
+    const draw=align=>{
+      ctx.clearRect(0,0,540,960);if(align)layer.textAlign=align;else delete layer.textAlign;
+      paintLayer(ctx,layer,new Map());
+      const data=ctx.getImageData(0,0,540,960).data,half=Math.floor(box.h/2);
+      return [ink(data,540,{...box,h:half}),ink(data,540,{...box,y:box.y+half,h:box.h-half})];
+    };
+    const rows=['left','center','right'].map(draw);assertAligned(rows.map(r=>r[0]),box.x,box.w);assertAligned(rows.map(r=>r[1]),box.x,box.w);
+    assert.deepEqual(draw(undefined),rows[0]);
+    assert.deepEqual([layer.x,layer.y,layer.w,layer.h],[original.x,original.y,original.w,original.h]);
+    layer.text='LONG HEADLINE '.repeat(9);layer.textAlign='center';ctx.clearRect(0,0,540,960);
+    paintLayer(ctx,layer,new Map());const long=ink(ctx.getImageData(0,0,540,960).data,540,box);
+    assert.ok(long.min>=box.x&&long.max<box.x+box.w&&Math.abs(long.center-(box.x+box.w/2))<7);
+  }
+});
+test('logo label aligns in remaining space and caption alignment stays within region',async()=>{
+  const {createCanvas}=await canvasEngine(),canvas=createCanvas(540,960),ctx=canvas.getContext('2d');
+  const l=newLayout('dny'),layer=l.layers.find(v=>v.id==='logo'),box=rect(layer,540,960);
+  const logo=createCanvas(100,100),g=logo.getContext('2d');g.fillStyle='#ff0000';g.fillRect(0,0,100,100);
+  layer.assetId='12345678-1234-4234-8321-123456789abc';layer.text='SERIES';const ownX=box.x+Math.min(box.w*.35,box.h)+box.h*.15;
+  const rows=['left','center','right'].map(textAlign=>{
+    layer.textAlign=textAlign;ctx.clearRect(0,0,540,960);paintLayer(ctx,layer,new Map([[layer.assetId,logo]]));
+    const data=ctx.getImageData(0,0,540,960).data;assert.equal(data[((box.y+Math.floor(box.h/2))*540+box.x+5)*4],255);
+    return ink(data,540,box);
+  });
+  assertAligned(rows,ownX,box.x+box.w-ownX);
+  const lower=l.layers.find(v=>v.id==='lower'),b=rect(lower,540,960),track=newCaptions();track.enabled=true;track.cues=[{start:0,end:2,text:'Hello'}];Object.assign(track.style,{opacity:0,padding:0,size:52});
+  const captions=align=>{lower.captionAlign=align;ctx.clearRect(0,0,540,960);drawCaptions(ctx,track,'vertical',1,null,l);return ink(ctx.getImageData(0,0,540,960).data,540,b);};
+  assertAligned(['left','center','right'].map(captions),b.x,b.w);
+  track.cues[0].style={align:'right'};assert.deepEqual(captions('left'),captions('right'),'per-cue override wins');
+  const branded=emptyStudio(),cap=newLayer('captions','lower');branded.layers.push(cap);delete track.cues[0].style;
+  const brandInk=align=>{cap.captionAlign=align;ctx.clearRect(0,0,540,960);drawBrand(ctx,branded,{layout:l,time:1,duration:2,images:new Map(),track,exporting:true});return ink(ctx.getImageData(0,0,540,960).data,540,b);};
+  assertAligned(['left','center','right'].map(brandInk),b.x,b.w);
+  cap.captionAlign='middle';assert.throws(()=>validateBrand(branded),/caption alignment/);
+  delete cap.captionAlign;assert.equal(validateBrand(branded),branded);
+  lower.captionAlign='invalid';assert.throws(()=>checkLayout(l),/caption region alignment/);
+  delete lower.captionAlign;layer.assetId='';layer.textAlign='middle';assert.throws(()=>checkLayout(l),/text alignment/);
+  delete layer.textAlign;assert.equal(checkLayout(l),l);
+});
+test('branded text alignment uses the layer bounds for headlines and CTA supporting text',async()=>{
+  const {createCanvas}=await canvasEngine(),ctx=createCanvas(540,960).getContext('2d');
+  const studio=emptyStudio(),layer=newLayer('cta');studio.layers.push(layer);
+  Object.assign(layer,{text:'HELLO',subtitle:'HI',url:'',ctaStyle:'plain',box:{x:.2,y:.2,w:.6,h:.15}});Object.assign(layer.style,{padding:0,size:64,color:'#ffffff',shadow:0,stroke:0});
+  const bounds=rect(layer.box,540,960),rows=['left','center','right'].map(align=>{
+    layer.style.align=align;ctx.clearRect(0,0,540,960);drawBrand(ctx,studio,{time:1,duration:2,images:new Map(),exporting:true});
+    return ink(ctx.getImageData(0,0,540,960).data,540,bounds);
+  });
+  assertAligned(rows,bounds.x,bounds.w);
+});
 test('workspace persists the project layout and reusable presets across server restarts',async t=>{
   const dir=await mkdtemp(join(tmpdir(),'layout-api-'));let app,base,token;
   async function boot(){app=await createEditorApp({dataDir:dir});await new Promise(r=>app.server.listen(0,'127.0.0.1',r));base='http://127.0.0.1:'+app.server.address().port+'/api/';token=(await fetch(base+'status').then(r=>r.json())).token;}
@@ -35,7 +109,7 @@ test('workspace persists the project layout and reusable presets across server r
     const data=await res.json();assert.ok(res.ok,data.error);return data;
   }
   await boot();t.after(async()=>{await app.close();await rm(dir,{recursive:true,force:true});});
-  const {id}=await call('projects',{name:'Layout test'}),layout=newLayout('compact');layout.guides.linkedin.crop=true;
+  const {id}=await call('projects',{name:'Layout test'}),layout=newLayout('compact');layout.guides.linkedin.crop=true;layout.layers.find(p=>p.id==='headline').textAlign='center';layout.layers.find(p=>p.id==='lower').captionAlign='right';
   await call('projects/'+id,{settings:{...defaults,layout}},'PATCH');
   await call('series/layouts',{name:'Compact campaign',layout,aspect:'vertical'});
   await app.close();await boot();
@@ -75,6 +149,17 @@ test('FFmpeg agrees with preview geometry, guide exclusion, stacking, blur, B-ro
     return output;
   }
   const a=await compare('contain');
+  const titleBounds=rect(title,240,320);
+  const aligned=[];
+  for(const align of ['left','center','right']){
+    title.textAlign=align;
+    const preview=createCanvas(240,320).getContext('2d');paintLayout(preview,layout,new Map(),source);
+    const expected=ink(preview.getImageData(0,0,240,320).data,240,titleBounds);
+    const actual=ink(align==='left'?a:await render('text-'+align),240,titleBounds);
+    assert.ok(Math.abs(actual.center-expected.center)<3,JSON.stringify({align,actual,expected}));aligned.push(actual);
+  }
+  assertAligned(aligned,titleBounds.x,titleBounds.w);
+  title.textAlign='left';
   layout.guides.reels.ui=false;layout.guides.tiktok.crop=true;layout.guides.custom.ui=true;layout.guides.custom.left=.35;
   const b=await render('guides');assert.deepEqual(a,b);
   layout.codec='mov';layout.bg.type='transparent';layout.video.flip=true;v.x=.16;

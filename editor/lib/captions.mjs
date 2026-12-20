@@ -1,5 +1,5 @@
 import {captionBox,validateStudio,reliable,dropTiming,extraStyle,words,splitCue,mergeCues} from './caption-studio.mjs';
-import { rect } from './canvas-layout.mjs';
+import { rect, alignmentFactor } from './canvas-layout.mjs';
 // Shared by the browser preview and the offline Canvas renderer.
 import { fonts } from './overlay-design.mjs';
 import { safeZone } from './text-layout.mjs';
@@ -95,7 +95,8 @@ export function drawCaptions(ctx,track,aspect,time,image,layout,alpha=1) {
   if (cue && region?.visible!==false) {
     const bounds=region?rect(region,width,height):zone;
     ctx.save();
-    const s={...extraStyle,...track.style,...cue.style},parts=words(cue).map(w=>s.uppercase?w.toUpperCase():w);
+    const regionAlign=track.regionAlign??region?.captionAlign;
+    const s={...extraStyle,...track.style,...(regionAlign?{align:regionAlign}:{}),...cue.style},parts=words(cue).map(w=>s.uppercase?w.toUpperCase():w);
     const active=(s.highlight||s.animation==='active')&&reliable(cue)?cue.starts.findIndex((t,i)=>time>=t&&time<cue.ends[i]):-1;
     const pad=Math.min(s.padding*unit,bounds.w/4,bounds.h/4),max=Math.max(.1,Math.min(bounds.w-2*pad,(cue.style?.maxWidth??track.style.maxWidth??Infinity)*unit));
     const marks=parts.map((_,i)=>cue.marks?.findLast(m=>m.from<=i&&i<m.to));
@@ -116,7 +117,10 @@ export function drawCaptions(ctx,track,aspect,time,image,layout,alpha=1) {
       size*=.94;
     }while(size>.1);
     const w=Math.max(...rows.map(r=>r.w)),line=size*s.leading,h=line*rows.length;
-    const [x,y]=place(bounds,track.placement&&track.placement!=='inherit'?'center':s.position,w+pad*2,h+pad*2);
+    let [x,y]=place(bounds,track.placement&&track.placement!=='inherit'?'center':s.position,w+pad*2,h+pad*2);
+    // Explicit layout-region alignment also anchors single-line captions.
+    // Older caption projects keep their existing position and line alignment.
+    if(region&&regionAlign)x=bounds.x+(bounds.w-w-pad*2)*alignmentFactor(s.align);
     const phase=Math.min(1,(time-cue.start)/s.motionDuration),out=Math.min(1,(cue.end-time)/s.motionDuration);
     const opacity=alpha*(s.animation==='fade'?1-s.intensity*(1-Math.min(phase,out)):1);
     if(s.animation==='slide')ctx.translate(0,(1-phase)*s.intensity*size*.6);
@@ -124,7 +128,7 @@ export function drawCaptions(ctx,track,aspect,time,image,layout,alpha=1) {
     if(s.animation==='reveal'){ctx.beginPath();ctx.rect(x-2*unit,y-2*unit,(w+2*pad+4*unit)*(1-s.intensity*(1-phase)),h+2*pad+4*unit);ctx.clip();}
     ctx.fillStyle=s.background;ctx.globalAlpha=opacity*s.opacity/100;
     ctx.beginPath();ctx.roundRect(x,y,w+2*pad,h+2*pad,Math.min(s.radius*unit,(h+2*pad)/2,(w+2*pad)/2));ctx.fill();
-    ctx.globalAlpha=opacity;ctx.textBaseline='middle';ctx.lineJoin='round';
+    ctx.globalAlpha=opacity;ctx.textAlign='left';ctx.textBaseline='middle';ctx.lineJoin='round';
     ctx.shadowColor='#000';ctx.shadowOffsetY=s.shadow*unit;ctx.shadowBlur=s.shadow*unit;
     rows.forEach((row,n)=>{
       let left=x+pad+(w-row.w)*({left:0,center:.5,right:1}[s.align]);

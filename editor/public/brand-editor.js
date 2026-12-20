@@ -1,7 +1,7 @@
 import {easings} from './zoom.mjs';
 import {emptyStudio,newLayer,newGroup,kinds,sections,roles,ctaStyles,motions,arrangements,setArrangement,brandExample,groupPreset,insertPreset,resolveTopics,phaseSpec,worldBox,parentBox,relative,nested,sectionBox,validateBrand,activeAt} from './brand-layers.mjs';
 import {fonts} from './overlay-design.mjs';
-import {guideRects} from './canvas-layout.mjs';
+import {guideRects,textAlignments} from './canvas-layout.mjs';
 import {logoBytes} from './logo.js';
 
 const labels=list=>Object.fromEntries(list.map(k=>[k,k]));
@@ -37,7 +37,7 @@ export function brandEditor({screen,p,api,changed,esc,notify,refresh,redraw,layo
   }
   function textStyle(l){
     const s=l.style,num=(k,label)=>field('style.'+k,label,s[k]),color=(k,label)=>field('style.'+k,label,s[k],'color');
-    return detail('Typography',grid(sel('style.font','Font family',Object.fromEntries(Object.entries(fonts).map(([k,v])=>[k,v.label])),s.font),num('weight','Weight (100–900)'),num('size','Font size (px at 1080)'),num('spacing','Letter spacing (px)'),num('leading','Line spacing (×)'),sel('style.align','Text alignment',labels(['left','center','right']),s.align),color('color','Text color'),num('maxWidth','Maximum width (%)'),num('lines','Maximum lines'),toggle('style.wrap','Wrap text',s.wrap),toggle('style.autoFit','Auto-fit size',s.autoFit)))
+    return detail('Typography',grid(sel('style.font','Font family',Object.fromEntries(Object.entries(fonts).map(([k,v])=>[k,v.label])),s.font),num('weight','Weight (100–900)'),num('size','Font size (px at 1080)'),num('spacing','Letter spacing (px)'),num('leading','Line spacing (×)'),color('color','Text color'),num('maxWidth','Maximum width (%)'),num('lines','Maximum lines'),toggle('style.wrap','Wrap text',s.wrap),toggle('style.autoFit','Auto-fit size',s.autoFit)))
       +detail('Line and phrase styles',l.overrides.map((r,i)=>'<fieldset class="brand-rule"><legend>Override '+(i+1)+'</legend>'+grid(field('rule.'+i+'.line','Line (0 for any)',r.line),field('rule.'+i+'.phrase','Exact phrase',r.phrase,'text'),field('rule.'+i+'.color','Color',r.color??s.color,'color'),field('rule.'+i+'.weight','Weight',r.weight??s.weight))+btn('remove-rule-'+i,'Remove override')+'</fieldset>').join('')+actions(btn('add-rule','Add line override'),btn('phrase','Style selected phrase')))
       +detail('Panel, border and effects',grid(color('background','Background'),num('backgroundOpacity','Background opacity (0–1)'),num('padding','Padding (px)'),num('radius','Corner radius'),num('border','Border width'),color('borderColor','Border color'),num('stroke','Text stroke'),color('strokeColor','Stroke color'),num('shadow','Drop shadow'),color('shadowColor','Shadow color'),color('accent','First accent'),color('second','Second accent')));
   }
@@ -53,6 +53,8 @@ export function brandEditor({screen,p,api,changed,esc,notify,refresh,redraw,layo
     return '<h3>'+esc(l.name)+'</h3>'+grid(toggle('visible','Visible',l.visible),toggle('locked','Lock layer',l.locked))
       +'<fieldset '+(l.locked?'disabled':'')+'>'+field('name','Layer name',l.name,'text')
       +(!logo&&!shape&&l.kind!=='captions'?area('text',l.kind==='cta'?'CTA headline':'Text',l.text):'')
+      +(!logo&&!shape&&l.kind!=='captions'?sel('style.align','Text alignment',textAlignments,l.style.align):'')
+      +(l.kind==='captions'?sel('captionAlign','Caption alignment',{'':'Use caption style',...textAlignments},l.captionAlign??''):'')
       +(l.kind==='cta'?sel('ctaStyle','CTA style',ctaStyles,l.ctaStyle)+area('subtitle','Supporting line',l.subtitle)+field('url','Website URL',l.url,'text')+(l.ctaStyle==='icon'?field('icon','Icon or symbol',l.icon,'text'):''):'')
       +(logo?sel('assetId','Logo asset',{'':'Select asset',...Object.fromEntries(library().assets.filter(a=>a.type==='logos').map(a=>[a.id,a.name+(roleOf(a.id)?' · '+roleOf(a.id):'')]))},l.assetId)
         +'<label class="secondary lay-upload">Upload logo<input type="file" accept=".png,.webp,.svg" data-brand-file></label>'
@@ -124,6 +126,7 @@ export function brandEditor({screen,p,api,changed,esc,notify,refresh,redraw,layo
     }
     if(key==='group'){const b=worldBox(s,l,layout());l.group=val;groupId=val;l.box=relative(b,parentBox(s,l,layout()));return;}
     if(key==='section'){l.section=val;l.group='';l.box={x:0,y:0,w:1,h:1};return;}
+    if(key==='captionAlign'){if(val)l.captionAlign=val;else delete l.captionAlign;return;}
     if(key==='assetId'){l.assetId=val;l.role=roleOf(val)??l.role;return;}
     if(key==='episodes'){l.episodes=val.trim()?val.split(',').map(v=>Number(v.trim())):[];return;}
     if(key==='firstCue'||key==='lastCue'){

@@ -1,7 +1,7 @@
 import {parseCaptions} from './series.mjs';
 import {brandEditor} from './brand-editor.js';
 import {drawContent,precisionProject,ownsCaptions,brandAssets} from './brand-draw.mjs';
-import {newLayout,checkLayout,dimensions,layerNames,guideNames,rect,guideRects,paintLayout} from './canvas-layout.mjs';
+import {newLayout,checkLayout,dimensions,layerNames,guideNames,textAlignments,alignLayoutText,rect,guideRects,paintLayout} from './canvas-layout.mjs';
 import {backgroundBytes,logoBytes} from './logo.js';
 import {loadFonts,drawOverlay} from './caption-editor.js';
 import {drawStudio} from './series-draw.mjs';
@@ -68,15 +68,20 @@ export function layoutEditor({p,screen,api,saveNow,changed,notify,esc}){
         +group(toggle('visible','Visible',p.visible),toggle('locked','Lock layer',p.locked))
         +`<fieldset ${p.locked?'disabled':''}>`
         +group(...['x','y','w','h'].map((k,i)=>field(k,['X (px)','Y (px)','Width (px)','Height (px)'][i],box[k])))
-        +group(sel('align','Align to canvas',{'':'Choose…',left:'Left',cx:'Center horizontally',right:'Right',top:'Top',cy:'Center vertically',bottom:'Bottom'},''),
+        +group(sel('align','Align layer box to canvas',{'':'Choose…',left:'Left',cx:'Center horizontally',right:'Right',top:'Top',cy:'Center vertically',bottom:'Bottom'},''),
           sel('order','Layer order',{'':'Choose…',up:'Move forward',down:'Move backward'},''));
       if(selected==='video'){
         html+=group(sel('fit','Fit mode',{contain:'Contain',cover:'Cover',custom:'Custom stretch'},v.fit),field('scale','Scale (%)',Math.round(v.scale*100)),
           toggle('ratio','Lock aspect ratio',v.lockRatio),toggle('flip','Horizontal flip',v.flip))
           +'<details><summary>Source crop</summary>'+group(...Object.keys(v.crop).map(k=>field('crop-'+k,k+' (%)',+(v.crop[k]*100).toFixed(2))))+'</details>'+btn('reset-video','Reset positioning');
       }else if(!['top','bottom'].includes(selected)){
-        html+=`<label>Layer text<textarea maxlength="200" data-layout="text">${esc(p.text)}</textarea></label>`+swatch('ink','Text color',p.color);
+        html+=`<label>Layer text<textarea maxlength="200" data-layout="text">${esc(p.text)}</textarea></label>`
+          +sel('textAlign','Text alignment',textAlignments,p.textAlign??'left')
+          +'<p class="field-hint">Align text within this layer without moving or resizing its box.</p>'
+          +sel('allTextAlign','Align all unlocked layout text',{'':'Choose…',...textAlignments},'')
+          +swatch('ink','Text color',p.color);
         if(selected==='lower')html+=toggle('captionRegion','Place styled captions in this region',l.captionRegion);
+        if(['headline','lower'].includes(selected))html+=sel('captionAlign','Caption alignment in this region',{'':'Use caption style',...textAlignments},p.captionAlign??'');
         if(selected==='logo')html+=sel('logo','Logo asset',assetOptions('logos'),p.assetId)+upload('logos','Upload logo','.png,.webp,.svg');
       }
       html+='</fieldset>'+group(toggle('snap','Snap to guides',l.snap),toggle('centers','Center guides',l.centers),toggle('bands','Section guides',l.bands));
@@ -177,7 +182,9 @@ export function layoutEditor({p,screen,api,saveNow,changed,notify,esc}){
       l.custom=value==='custom'?size():null;if(value!=='custom')settings.aspect=value;
     }else if(key==='cw'||key==='ch')l.custom[key==='cw'?0:1]=value;
     else if(['x','y','w','h'].includes(key))geometry(key,value);
-    else if(['visible','locked','text'].includes(key))o[key]=value;
+    else if(['visible','locked','text','textAlign'].includes(key))o[key]=value;
+    else if(key==='captionAlign'){if(value)o.captionAlign=value;else delete o.captionAlign;}
+    else if(key==='allTextAlign'){if(!value)return;alignLayoutText(l,value);}
     else if(key==='align'){
       if(['left','cx','right'].includes(value))o.x=(1-o.w)*({left:0,cx:.5,right:1}[value]);
       else if(value)o.y=(1-o.h)*({top:0,cy:.5,bottom:1}[value]);
