@@ -1,4 +1,8 @@
 #!/usr/bin/env node
+import {masterRecord,analyzeMaster,analysisOptions} from './lib/smart-analysis.mjs';
+import {smartState,publicSmart,rememberMaster,generateBatch,findCandidate,createClip,editVariation,prepareVariation,manifest} from './lib/smart-variations.mjs';
+import {variationOptions} from './lib/smart-options.mjs';
+import {renderVariation} from './lib/smart-render.mjs';
 import {createProduction,refreshCopy,switchFormat,variantProject,presetsFromProject,checkpoint,restoreProduction} from './lib/production.mjs';
 import {formatsOK,validCover,validateCard} from './lib/production-validation.mjs';
 import {suggestions} from './lib/zoom.mjs';
@@ -74,6 +78,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
   const studio = await openStudio(dataDir, atomic);
   const deleting = new Set(), mediaWork = new Map();
   let analysis;
+  const smartScans=new Map();
   let previewsRunning = 0;
   let active = null, pumping = null, closing = false;
   const location = id => { if (!uuid.test(id)) throw new Error('Invalid project id.'); return join(dataDir, id); };
@@ -119,15 +124,17 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
       json(res, 200, { deleted: id });
     } finally { deleting.delete(id); }
   }
-  const publicProject = p => ({ ...p, jobs: p.jobs.map(j => {
-    const { snapshot, ...job } = j; return { ...job, ...(live.get(j.id) ?? {}) };
+  const publicProject = ({smart,...p}) => ({ ...p, jobs: p.jobs.map(j => {
+    const { snapshot, ...job } = j;
+    if(job.plan?.variation){const {hookPlan,hookSnapshot,...variation}=job.plan.variation;job.plan={...job.plan,variation};}
+    return { ...job, ...(live.get(j.id) ?? {}) };
   }) });
   // Recover immutable episode snapshots in submission order. Ordinary drafts
   // retain the original interrupted-job behavior.
   for (const id of await readdir(dataDir)) {
     if (!uuid.test(id)) continue;
     await mutate(id, p => { for (const job of p.jobs) if (['queued', 'running'].includes(job.status)) {
-      if (job.plan?.studio && job.snapshot) {
+      if ((job.plan?.studio||job.plan?.variation) && job.snapshot) {
         Object.assign(job, { status: 'queued', stage: 'Resuming', progress: 0 });
         queue.push({ projectId: id, jobId: job.id, snapshot: job.snapshot, plan: job.plan, createdAt: job.createdAt });
         continue;
@@ -170,6 +177,65 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
     if(items.length){queue.push(...items);void pump();}
     return publicProject(project);
   }
+  async function enqueueSmart(id,input){
+    check(tools.ffmpeg.ok&&tools.ffprobe.ok,'Install FFmpeg and ffprobe before rendering.');
+    const items=[],errors=[];
+    const project=await mutate(id,p=>{
+      const state=smartState(p);
+      if(input.retry){
+        const old=p.jobs.find(j=>j.id===input.retry&&j.plan?.variation);
+        check(old&&['failed','cancelled'].includes(old.status),'Choose a failed or cancelled variation render.');
+        const jobId=randomUUID(),version=p.nextVersion++,createdAt=new Date().toISOString();
+        const job={...old,id:jobId,version,createdAt,finishedAt:undefined,error:undefined,output:undefined,status:'queued',stage:'Queued retry',progress:0};
+        p.jobs.push(job);items.push({projectId:id,jobId,plan:job.plan,snapshot:job.snapshot});return;
+      }
+      const ids=input.ids??state.variations.filter(v=>v.status==='approved').map(v=>v.id);
+      check(Array.isArray(ids)&&ids.length&&ids.length<=200,'Select variations to render.');
+      check(input.preview===undefined||[3,5,10,'hook'].includes(input.preview),'Choose hook-only or a 3, 5 or 10 second preview.');
+      const formats=input.formats;
+      check(formatsOK(formats)&&['draft','final'].includes(input.quality),'Choose output formats and resolution.');
+      check(queue.length+ids.length*formats.length<=100,'The render queue supports up to 100 pending exports.');
+      for(const vid of new Set(ids))for(const aspect of formats){
+        const v=state.variations.find(v=>v.id===vid);
+        try{
+          check(v,'Variation no longer exists.');
+          check(input.preview||v.status==='approved','Approve this variation before exporting.');
+          const {plan,snapshot,fileBase}=prepareVariation(state.masters[v.masterId],v,aspect,input.quality,input.preview??null);
+          const jobId=randomUUID(),version=p.nextVersion++,createdAt=new Date().toISOString();
+          const label=fileBase+'_'+({vertical:'9x16',landscape:'16x9',portrait:'4x5',square:'1x1'}[aspect])+'_r'+v.revision+(input.preview?'_preview':'');
+          p.jobs.push({id:jobId,version,createdAt,status:'queued',stage:'Queued',progress:0,plan,snapshot,format:aspect,fileBase:label});
+          items.push({projectId:id,jobId,plan,snapshot});
+        }catch(e){errors.push({id:vid,aspect,error:e.message});}
+      }
+    });
+    if(items.length){queue.push(...items);void pump();}
+    return {jobs:publicProject(project).jobs.filter(j=>items.some(i=>i.jobId===j.id)),errors};
+  }
+  function scanStatus(id){
+    const scan=smartScans.get(id);
+    return scan?{status:scan.status,stage:scan.stage,error:scan.error}:null;
+  }
+  function startSmartScan(id,master,options){
+    check(!analysis,'Another analysis is in progress. Cancel or wait for it first.');
+    const controller=analysis=new AbortController(),scan={controller,status:'running',stage:'Analyzing footage and speech'};
+    smartScans.set(id,scan);mediaWork.set(id,(mediaWork.get(id)||0)+1);
+    scan.task=(async()=>{
+      try{
+        const result=await analyzeMaster(master,location(id),options,controller.signal);
+        await mutate(id,p=>{
+          const state=smartState(p);rememberMaster(state,master);
+          state.analyses=state.analyses.filter(a=>a.id!==result.id);
+          state.analyses.push(result);
+        });
+        Object.assign(scan,{status:'completed',stage:'Ready to review'});
+      }catch(e){Object.assign(scan,{status:controller.signal.aborted?'cancelled':'failed',stage:'Analysis stopped',error:e.message});}
+      finally{
+        if(analysis===controller)analysis=null;
+        const count=mediaWork.get(id)-1;if(count)mediaWork.set(id,count);else mediaWork.delete(id);
+      }
+    })();
+    return scanStatus(id);
+  }
   async function pump() {
     if (pumping) return;
     pumping = (async () => {
@@ -178,11 +244,12 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         const controller = new AbortController(); active = { projectId, jobId, controller };
         try {
           await mutate(projectId, p => Object.assign(p.jobs.find(j => j.id === jobId), { status: 'running', stage: 'Starting render', progress: 0.02 }));
-          const output = await renderProject({ project: snapshot, plan, projectDir: location(projectId), jobId, signal: controller.signal,
+          const render=plan.variation?renderVariation:renderProject;
+          const output = await render({ project: snapshot, plan, projectDir: location(projectId), jobId, signal: controller.signal,
             onUpdate: patch => live.set(jobId, { ...patch, status: 'running' }) });
           await mutate(projectId, p => Object.assign(p.jobs.find(j => j.id === jobId), { status: 'completed', stage: 'Ready to review', progress: 1, output, finishedAt: new Date().toISOString() }));
         } catch (error) {
-          if (closing && plan.studio && controller.signal.aborted) {
+          if (closing && (plan.studio||plan.variation) && controller.signal.aborted) {
             await mutate(projectId, p => Object.assign(p.jobs.find(j => j.id === jobId), { status: 'queued', stage: 'Paused' }));
             continue;
           }
@@ -214,6 +281,13 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         }
       }
       if (req.method === 'GET' && pathname === '/api/status') { json(res, 200, { token, tools, maxUploadBytes: maxUploadGB * 1024 ** 3 }); return; }
+      if(pathname==='/api/smart/library'&&req.method==='GET'){
+        const rows=[];
+        for(const id of await readdir(dataDir))if(uuid.test(id)){
+          try{const p=await loadProject(id);rows.push(...(p.smart?.library??[]).map(v=>({...v,projectName:p.name})));}catch{}
+        }
+        json(res,200,{items:rows});return;
+      }
       if (pathname === '/api/series' && req.method === 'GET') { json(res, 200, {...studio.data,faces:{headline:trajan?'Trajan Pro':'EB Garamond Bold',caption:captionFace.endsWith('Arimo-Bold.ttf')?'Arimo Bold':'Arial Bold'}}); return; }
       if (pathname === '/api/series/batch' && req.method === 'POST') {
         const { ids } = await body(req);
@@ -236,7 +310,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         check(a, 'Asset not found.');
         await serveFile(req, res, join(studio.dir, a.id), ['logos','backgrounds'].includes(a.type) ? 'image/png' : types[extname(a.name).toLowerCase()]); return;
       }
-      if (['/api/series/kits','/api/series/campaigns','/api/series/layouts','/api/series/brand-groups','/api/series/presets'].includes(pathname) && req.method === 'POST') {
+      if (['/api/series/kits','/api/series/campaigns','/api/series/layouts','/api/series/brand-groups','/api/series/presets','/api/series/hook-presets','/api/series/sound-license'].includes(pathname) && req.method === 'POST') {
         json(res, 200, await studio.save(pathname.split('/').at(-1), await body(req))); return;
       }
       if (pathname === '/api/overlay-preview' && req.method === 'POST') {
@@ -281,6 +355,65 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         if (req.method === 'POST' && (action === 'assets' || action === 'interview-scan' || action === 'scan-section-pauses' || action === 'auto-captions')) {
           mediaProject = id;
           mediaWork.set(id, (mediaWork.get(id) || 0) + 1);
+        }
+        if(action==='smart' && req.method==='GET'){
+          const p=await loadProject(id),master=masterRecord(p,studio.data),state=publicSmart(p);
+          const campaign=studio.data.campaigns.find(c=>c.id===p.episode?.campaignId),kit=studio.data.kits.find(k=>k.id===campaign?.kitId);
+          const preferences=variationOptions({...kit?.hookPrefs,...campaign?.hookPrefs,...p.episode?.hookPrefs,...state.preferences});
+          const jobs=publicProject(p).jobs.filter(j=>j.plan?.variation).map(j=>({id:j.id,status:j.status,stage:j.stage,progress:j.progress,error:j.error,output:j.output,version:j.version,format:j.format,variationId:j.plan.variation.id,revision:j.plan.variation.revision,preview:j.plan.variation.preview,duration:j.plan.exportDuration,warnings:j.plan.variation.warnings}));
+          json(res,200,{...state,masterId:master.id,project:{id:p.id,name:p.name,assets:p.assets.filter(a=>['video','broll'].includes(a.role)),episode:p.episode,aspect:p.settings.aspect},preferences,jobs,scan:scanStatus(id),
+            presets:studio.data.hookPresets??[],sounds:studio.data.assets.filter(a=>a.type==='sounds'),providers:{openai:Boolean(process.env.OPENAI_API_KEY&&process.env.HERK_OPENAI_MODEL),gemini:Boolean(process.env.GEMINI_API_KEY&&process.env.HERK_GEMINI_MODEL)}});return;
+        }
+        if(action==='smart-manifest'&&req.method==='GET'){
+          const p=await loadProject(id),state=smartState(p),rows=manifest(state);
+          // No provider credentials or source filesystem paths are exported.
+          const output={version:1,projectId:id,variations:rows,analyses:state.analyses.map(a=>({id:a.id,masterId:a.masterId,provider:a.provider,options:a.options})),exports:p.jobs.filter(j=>j.plan?.variation).map(j=>({id:j.id,variationId:j.plan.variation.id,revision:j.plan.variation.revision,masterId:j.plan.variation.masterId,format:j.format,quality:j.plan.settings.quality,status:j.status,fileBase:j.fileBase}))};
+          res.setHeader('Content-Disposition','attachment; filename="variation-manifest.json"');json(res,200,output);return;
+        }
+        if(action==='smart'&&req.method==='POST'){
+          const input=await body(req,2_000_000);
+          if(input.op==='analyze'){
+            const p=await loadProject(id),master=masterRecord(p,studio.data),options=analysisOptions(input.options);
+            json(res,202,startSmartScan(id,master,options));return;
+          }
+          if(input.op==='cancel-analysis'){smartScans.get(id)?.controller.abort();json(res,200,{ok:true});return;}
+          if(input.op==='render'){json(res,202,await enqueueSmart(id,input));return;}
+          if(input.op==='save-defaults'&&input.scope!=='project'){
+            const p=await loadProject(id),campaign=studio.data.campaigns.find(c=>c.id===p.episode?.campaignId);
+            check(campaign,'Choose a series episode first.');
+            const options=variationOptions(input.options);
+            if(input.scope==='series')await studio.save('campaigns',{...campaign,hookPrefs:options});
+            else if(input.scope==='kit'){
+              const kit=studio.data.kits.find(k=>k.id===campaign.kitId);await studio.save('kits',{...kit,hookPrefs:options});
+            }else throw Error('Choose project, series or kit defaults.');
+            json(res,200,{ok:true});return;
+          }
+          const project=await mutate(id,p=>{
+            const state=smartState(p);
+            check(state.version===1,'This Smart Clipper data requires a newer editor.');
+            if(input.op==='generate'){
+              const master=state.masters[input.masterId];check(master,'Analyze the selected master first.');
+              generateBatch(state,master,input);return;
+            }
+            if(input.op==='clip'){createClip(state,input.id,input.options);return;}
+            if(input.op==='library'){
+              const c=findCandidate(state,input.id),previous=state.library.find(v=>v.id===input.id);
+              if(input.remove){state.library=state.library.filter(v=>v.id!==input.id);return;}
+              const rating=input.rating??previous?.rating??0,tags=input.tags??previous?.tags??'';
+              check(Number.isInteger(rating)&&rating>=0&&rating<=5&&typeof tags==='string'&&tags.length<=300,'Check library rating and tags.');
+              const row={...c.item,projectId:id,seriesId:p.episode?.campaignId,episode:p.episode?.number,kitId:p.production?.kitId,analysisId:c.analysisId,rating,tags,favorite:Boolean(input.favorite??previous?.favorite),savedAt:previous?.savedAt??new Date().toISOString(),usage:previous?.usage??0};
+              if(previous)Object.assign(previous,row);else state.library.push(row);return;
+            }
+            if(input.op==='save-defaults'){state.preferences=variationOptions(input.options);return;}
+            const ids=input.ids??[input.id];check(Array.isArray(ids)&&ids.length&&ids.length<=200,'Choose variation IDs.');
+            for(const vid of new Set(ids)){
+              const v=state.variations.find(v=>v.id===vid);
+              check(v,'Variation is missing.');
+              if(input.revision!==undefined&&input.op!=='restore')check(input.revision===v.revision,'Variation changed in another window. Reload first.');
+              editVariation(state,vid,input.op,input,input.op==='sync'?masterRecord(p,studio.data):null);
+            }
+          });
+          json(res,200,publicSmart(project));return;
         }
         if (!action && req.method === 'GET') { json(res, 200, publicProject(await loadProject(id))); return; }
         if (!action && req.method === 'PATCH') {
@@ -528,10 +661,10 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
             }
             else if (jobRoute[2] === 'plan') json(res, 200, job.plan);
             else if (jobRoute[2] === 'thumbnail') {
-              check(job.plan.studio,'No thumbnail for this draft.');
+              check(job.plan.studio||job.plan.variation,'No thumbnail for this draft.');
               await serveFile(req,res,join(location(id),'jobs',job.id,'thumbnail.png'),'image/png','cover.png');
             }
-            else if (job.plan.captionsAssetId || job.plan.interview?.captions || job.plan.captionTrack?.enabled) await serveFile(req, res, join(location(id), 'jobs', job.id, 'captions.srt'), 'text/plain', 'captions.srt');
+            else if (job.plan.variation?job.output?.captions:job.plan.captionsAssetId || job.plan.interview?.captions || job.plan.captionTrack?.enabled) await serveFile(req, res, join(location(id), 'jobs', job.id, 'captions.srt'), 'text/plain', 'captions.srt');
             else json(res, 404, { error: 'No captions were supplied for this draft.' });
             return;
           }
@@ -541,6 +674,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
       if(pathname==='/fonts/headline-face.otf'&&['GET','HEAD'].includes(req.method)){await serveFile(req,res,headlineFace,'font/otf');return;}
       if(pathname==='/fonts/caption-face.ttf'&&['GET','HEAD'].includes(req.method)){await serveFile(req,res,captionFace,'font/ttf');return;}
       const staticFiles = {
+        '/smart':['smart.html','text/html; charset=utf-8'], '/smart.js':['smart.js','text/javascript'], '/smart.css':['smart.css','text/css'], '/smart-options.mjs':['../lib/smart-options.mjs','text/javascript'],
         '/production-ui.js':['production-ui.js','text/javascript'],
         '/caption-studio.mjs':['../lib/caption-studio.mjs','text/javascript'], '/caption-tools.js':['caption-tools.js','text/javascript'],
         '/sections.mjs':['../lib/sections.mjs','text/javascript'],
@@ -580,8 +714,8 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
   server.requestTimeout = 0; server.timeout = 0;
   return { server, tools, async close() {
     closing = true; analysis?.abort(); active?.controller.abort();
-    for (const item of queue.splice(0)) if (!item.plan.studio) await mutate(item.projectId, p => Object.assign(p.jobs.find(j => j.id === item.jobId), { status: 'failed', stage: 'Interrupted', error: 'The editor stopped. Generate a new draft to retry.' }));
-    await pumping; server.closeAllConnections(); await new Promise(resolveClose => server.close(resolveClose));
+    for (const item of queue.splice(0)) if (!item.plan.studio&&!item.plan.variation) await mutate(item.projectId, p => Object.assign(p.jobs.find(j => j.id === item.jobId), { status: 'failed', stage: 'Interrupted', error: 'The editor stopped. Generate a new draft to retry.' }));
+    await pumping; await Promise.all([...smartScans.values()].map(s=>s.task)); server.closeAllConnections(); await new Promise(resolveClose => server.close(resolveClose));
   } };
 }
 

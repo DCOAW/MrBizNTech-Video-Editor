@@ -67,6 +67,7 @@ async function openProject(id) {
   await saveNow(); designerIndex = 0; state.project = await api(`/api/projects/${id}`); state.dirty = false; state.revision++;
   state.plan = null; state.jobId = state.project.jobs.at(-1)?.id ?? null; state.step = 0; reviewSignature = '';
   $('#series-link').href = '/studio?project=' + id;
+  $('#smart-link').href = '/smart?project=' + id;
   history.replaceState(null, '', '/?project=' + id);
   localStorage.setItem('mrbizntech-project', id); $('#save-status').textContent = 'All changes saved'; render();
 }
@@ -324,6 +325,7 @@ confirmDelete.addEventListener('click', async () => {
       reviewSignature = '';
       saveChain = Promise.resolve();
       $('#series-link').href = '/studio';
+      $('#smart-link').href = '/smart';
       $('#save-status').textContent = '';
       history.replaceState(null, '', '/');
       render();

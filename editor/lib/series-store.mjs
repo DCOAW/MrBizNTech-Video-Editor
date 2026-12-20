@@ -1,3 +1,4 @@
+import {variationOptions} from './smart-options.mjs';
 import {dnyKit,dnyId,initialPresets} from './production.mjs';
 import {validateSpec} from './production-validation.mjs';
 import {validateBrand} from './brand-layers.mjs';
@@ -42,6 +43,19 @@ export async function openStudio(dataDir, atomic) {
   }
   function save(kind, input) {
     return write(draft => {
+      if(kind==='hook-presets'){
+        check(typeof input.name==='string'&&input.name.trim()&&input.name.length<=100,'Enter a style preset name.');
+        const presets=draft.hookPresets??=[],index=presets.findIndex(v=>v.id===input.id);
+        check(!input.id||index>=0,'Unknown hook style.');
+        const item={id:input.id||randomUUID(),name:input.name.trim(),options:variationOptions(input.options)};
+        if(index>=0)presets[index]=item;else presets.push(item);return item;
+      }
+      if(kind==='sound-license'){
+        const asset=draft.assets.find(a=>a.type==='sounds'&&a.id===input.id);
+        check(asset&&typeof input.license==='string'&&input.license.trim()&&input.license.length<=300,'Enter sound ownership or licensing information.');
+        check(typeof input.category==='string'&&input.category.length<=80,'Choose a sound category.');
+        Object.assign(asset,{license:input.license,category:input.category});return asset;
+      }
       if(kind==='presets'){
         validateSpec(input);const index=draft.presets.findIndex(v=>v.id===input.id);
         check(!input.id||index>=0,'Unknown production preset.');
@@ -79,7 +93,7 @@ export async function openStudio(dataDir, atomic) {
           credit.length <= 150 && draft.kits.some(k => k.id === kitId), 'Enter campaign name, credit and kit.');
         const presetId=input.presetId??'';
         check(!presetId||draft.presets.some(s=>s.id===presetId),'Choose an available production preset.');
-        item={id,name,credit,kitId,presetId,revision:(list[index]?.revision??0)+1,defaults:validateSpec(input.defaults??{},true)};
+        item={id,name,credit,kitId,presetId,revision:(list[index]?.revision??0)+1,defaults:validateSpec(input.defaults??{},true),...(input.hookPrefs?{hookPrefs:variationOptions(input.hookPrefs)}:{})};
       }
       if (index >= 0) list[index] = item;
       else list.push(item);

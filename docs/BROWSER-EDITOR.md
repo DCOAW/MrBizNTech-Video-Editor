@@ -10,6 +10,8 @@ For footage positioning, DNY layouts and social guides, see the [canvas layout g
 
 To add reusable headers, footers, timed logos, headlines and CTAs, open the [branded content studio guide](BRANDED-CONTENT.md).
 
+For local-first segmentation, hook variations, review and batch exports, see the [Smart Clipper draft guide](SMART-CLIPPER.md).
+
 ## Mac: first launch
 
 Install Node.js 22+ and FFmpeg (which includes ffprobe). With
