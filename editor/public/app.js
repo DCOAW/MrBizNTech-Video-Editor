@@ -1,3 +1,4 @@
+import { rapidControls } from './rapid.js';
 import { layoutEditor } from './layout-editor.js';
 import { captionEditor } from './caption-editor.js';
 import { interviewPanel, streetAction } from './interview.js';
@@ -86,6 +87,7 @@ function render() {
     setBusy(state.busy); return;
   }
   $('#main').innerHTML = `<div class="project-header"><div><div class="eyebrow">YOUR NEXT STORY</div><h1>${escape(state.project.name)}</h1><p class="description">Collect the moments. Make every cut count.</p></div><span class="project-id">PROJECT / ${state.project.id.slice(0, 8).toUpperCase()}</span></div><nav class="stepper" aria-label="Editing steps">${[[0,'Footage'],[1,'Sound'],[2,'Edit'],[5,'Layout'],[3,'Captions'],[4,'Review']].map(([i,name],order) => `<button class="step ${state.step === i ? 'active' : ''}" data-step="${i}" ${state.step === i ? 'aria-current="step"' : ''}><span>${order + 1}</span>${name}</button>`).join('')}</nav><section id="screen"></section>`;
+  rapid.mount();
   if (state.project.episode) {
     const link = document.createElement('a');
     link.href = '/studio?project=' + state.project.id;
@@ -445,7 +447,7 @@ $('#main').addEventListener('click', async e => {
     }
     if (action === 'version') { state.jobId = button.dataset.id; renderReview(true); return; }
     if (action === 'cancel-render') { await api(`/api/projects/${state.project.id}/jobs/${button.dataset.id}/cancel`, { method: 'POST' }); notify('Cancellation requested.'); return; }
-    if (action === 'preview') { const a = state.project.assets.find(a => a.id === button.dataset.id); $('#source-name').textContent = a.name; $('#source-video').classList.toggle('mirrored',Boolean(button.closest('article')?.querySelector('[data-flip]')?.checked)); $('#source-video').src = assetURL(a.id); $('#source-dialog').showModal(); return; }
+    if (action === 'preview') { const a = state.project.assets.find(a => a.id === button.dataset.id); $('#source-name').textContent = a.name; $('#source-video').classList.toggle('mirrored',Boolean(button.closest('article')?.querySelector('[data-flip]')?.checked)); $('#source-video').src = assetURL(a.id)+'?preview'; $('#source-dialog').showModal(); return; }
     if (action === 'note') { state.project.settings.instructions = `${state.project.settings.instructions}${state.project.settings.instructions ? '\n' : ''}${button.dataset.note}.`; changed(); renderEdit(); return; }
     const clips = state.project.clips, index = Number(button.dataset.index);
     if (action === 'remove') clips.splice(index, 1);
@@ -572,9 +574,11 @@ setInterval(async () => {
   catch {} finally { polling = false; }
 }, 1500);
 
+const rapid=rapidControls({api,esc:escape,state,saveNow,setBusy,notify,refreshProjects,render});
 async function boot() {
   const status = await api('/api/status'); Object.assign(state, { token: status.token, tools: status.tools, maxUploadBytes: status.maxUploadBytes });
   if (!status.tools.ffmpeg.ok || !status.tools.ffprobe.ok) { $('#system-notice').hidden = false; $('#system-notice').textContent = 'Rendering needs FFmpeg and ffprobe. On your Mac, run “brew install ffmpeg” in Terminal, then restart this editor. You can still create projects and adjust settings.'; }
+  await rapid.load().catch(e=>notify(e.message,true));
   await refreshProjects(); const id = new URLSearchParams(location.search).get('project') || localStorage.getItem('mrbizntech-project');
   if (id && state.projects.some(p => p.id === id)) {
     const initialStep=new URLSearchParams(location.search).get('step');

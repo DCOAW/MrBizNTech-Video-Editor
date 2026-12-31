@@ -118,7 +118,7 @@ export function layoutEditor({p,screen,api,saveNow,changed,notify,esc}){
       activeId=clip.assetId;poster='poster-'+activeId;loadImage(poster,root+'/assets/'+activeId+'/thumbnail');
       if(frameCallback!=null)video.cancelVideoFrameCallback(frameCallback);
       hasFrame=false;
-      video.src=root+'/assets/'+activeId;
+      video.src=root+'/assets/'+activeId+'?preview';
       if(video.requestVideoFrameCallback)frameCallback=video.requestVideoFrameCallback(()=>{
         hasFrame=true;paint();
       });

@@ -260,7 +260,7 @@ export function captionEditor({project:p,screen,api,saveNow,changed,setBusy,noti
     if (segment) {
       let offset=t-segment.timelineStart;
       for (const {a,b} of timeline.interview?.cuts??[]) if (offset>=a/30) offset+=(b-a)/30;
-      const src=root+'/assets/'+(cut??segment).assetId;
+      const src=root+'/assets/'+(cut??segment).assetId+'?preview';
       if(video.getAttribute('src')!==src){
         if(frameRequest!=null)video.cancelVideoFrameCallback(frameRequest);
         decoded=false;video.src=src;

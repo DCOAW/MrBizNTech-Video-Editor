@@ -245,7 +245,7 @@ export async function analyzeMaster(master,dir,input,signal){
   }else for(const a of assets){
     let cues=[],silences=[];
     if(a.hasAudio&&o.mode!=='visual'&&o.mode!=='fixed'&&eligible(a.duration)){
-      try{const scan=await scanTake(sourceOf(a,dir),a.duration,o.transcribe,signal);silences=scan.silences;if(scan.words)cues=groupWords(scan.words,8,a.duration);}
+      try{const scan=await scanTake(sourceOf(a,dir),a.duration,o.transcribe,signal,dir);silences=scan.silences;if(scan.words)cues=groupWords(scan.words,8,a.duration);}
       catch(e){if(signal.aborted)throw e;warnings.push('Source speech scan unavailable for '+a.name+'.');}
     }
     const result=discover({kind:'source',assetId:a.id,masterId:master.id},a.duration,cues,visual.get(a.id)??[],silences,o);

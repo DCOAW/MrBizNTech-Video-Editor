@@ -1,4 +1,9 @@
 #!/usr/bin/env node
+import {homedir} from 'node:os';
+import {openInbox} from './lib/brand-inbox.mjs';
+import {planRapid,undoRapid,validateTemplate} from './lib/rapid.mjs';
+import {proxyQueue,proxyPath} from './lib/proxies.mjs';
+import {digest} from './lib/speech-cache.mjs';
 import {masterRecord,analyzeMaster,analysisOptions} from './lib/smart-analysis.mjs';
 import {smartState,publicSmart,rememberMaster,generateBatch,findCandidate,createClip,editVariation,prepareVariation,manifest} from './lib/smart-variations.mjs';
 import {variationOptions} from './lib/smart-options.mjs';
@@ -69,7 +74,7 @@ async function serveFile(req, res, file, contentType, downloadName) {
   await pipeline(createReadStream(file, range ?? {}), res);
 }
 
-export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DATA_DIR || join(root, '.editor-data')) } = {}) {
+export async function createEditorApp({ inboxRoot=resolve(process.env.HERK_INBOX || join(homedir(),"HerkEdits","Inbox")), inboxInterval, dataDir = resolve(process.env.EDITOR_DATA_DIR || join(root, '.editor-data')) } = {}) {
   const maxUploadGB = Number(process.env.EDITOR_MAX_UPLOAD_GB || 10);
   if (!Number.isFinite(maxUploadGB) || maxUploadGB <= 0) throw new Error('EDITOR_MAX_UPLOAD_GB must be a positive number.');
   await mkdir(dataDir, { recursive: true });
@@ -82,6 +87,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
   let previewsRunning = 0;
   let active = null, pumping = null, closing = false;
   const location = id => { if (!uuid.test(id)) throw new Error('Invalid project id.'); return join(dataDir, id); };
+  const proxies=proxyQueue(location);
   const loadProject = async id => {
     const project = JSON.parse(await readFile(join(location(id), 'project.json'), 'utf8'));
     project.jobs.forEach((job, index) => { job.version ??= index + 1; });
@@ -101,7 +107,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
   async function deleteProject(id, res) {
     // Claim the project before any await. Uploads and scans can hold files
     // outside mutate(), and batch renders can start from another tab.
-    if (deleting.has(id) || locks.has(id) || mediaWork.has(id)) {
+    if (deleting.has(id) || locks.has(id) || mediaWork.has(id) || proxies.busy(id)) {
       return json(res, 409, { error: 'This project is busy. Wait for saving, uploads or analysis to finish and try again.' });
     }
     const renderBusy = () => json(res, 409, { error: 'Wait for the render to finish or cancel it in Review before deleting this project.' });
@@ -124,16 +130,19 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
       json(res, 200, { deleted: id });
     } finally { deleting.delete(id); }
   }
-  const publicProject = ({smart,...p}) => ({ ...p, jobs: p.jobs.map(j => {
+  const publicProject = ({smart,rapidUndo,...p}) => ({ ...p, canUndoRapid:!!rapidUndo, jobs: p.jobs.map(j => {
     const { snapshot, ...job } = j;
     if(job.plan?.variation){const {hookPlan,hookSnapshot,...variation}=job.plan.variation;job.plan={...job.plan,variation};}
     return { ...job, ...(live.get(j.id) ?? {}) };
   }) });
+  const recovered=new Map();
   // Recover immutable episode snapshots in submission order. Ordinary drafts
   // retain the original interrupted-job behavior.
   for (const id of await readdir(dataDir)) {
     if (!uuid.test(id)) continue;
-    await mutate(id, p => { for (const job of p.jobs) if (['queued', 'running'].includes(job.status)) {
+    await mutate(id, p => {
+      if(p.inboxReceipt)recovered.set(p.inboxReceipt,id);
+      for (const job of p.jobs) if (['queued', 'running'].includes(job.status)) {
       if ((job.plan?.studio||job.plan?.variation) && job.snapshot) {
         Object.assign(job, { status: 'queued', stage: 'Resuming', progress: 0 });
         queue.push({ projectId: id, jobId: job.id, snapshot: job.snapshot, plan: job.plan, createdAt: job.createdAt });
@@ -150,11 +159,12 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
     createProduction(p,series,studio.data.kits.find(k=>k.id===series.kitId),studio.data.presets.find(v=>v.id===series.presetId));
     validateSettings(p.settings);
   }
-  async function enqueue(id, batch = false, delivery = null) {
+  async function enqueue(id, batch = false, delivery = null, rapid = null) {
     if (!tools.ffmpeg.ok || !tools.ffprobe.ok) throw new Error('Install FFmpeg and ffprobe, then restart the editor before rendering.');
     const items=[];
     const project = await mutate(id, p => {
       check(!p.jobs.some(j => ['queued','running'].includes(j.status)), 'Wait for this episode’s queued exports or cancel them first.');
+      if(rapid)rapid(p);
       if(batch)check(p.episode,'Choose an episode.');
       const variants = delivery?.formats ?? [null];
       if(delivery)check(p.production && formatsOK(variants),'Select one to four production formats.');
@@ -162,7 +172,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
       for(const aspect of variants){
         const jobId=randomUUID(),createdAt=new Date().toISOString(),version=p.nextVersion++;
         try{
-          const edit=aspect?variantProject(p,aspect):p;
+          const edit=aspect?variantProject(p,aspect):rapid?{...p,settings:{...p.settings,quality:'draft'}}:p;
           if(aspect)edit.settings.quality='final';
           const {plan,snapshot}=prepare(edit,studio.data);
           const fileBase=aspect?String(delivery.filename||p.name).slice(0,100).replace(/[^A-Za-z0-9._ -]/g,'-').trim()+'-'+aspect+'-v'+version:undefined;
@@ -261,6 +271,106 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
     })();
     try { await pumping; } finally { pumping = null; if (queue.length && !closing) void pump(); }
   }
+  async function ingest(id,req,role,name,incoming){
+    const ext = extname(name).toLowerCase();
+    const isVideo = role === 'video' || role === 'broll';
+    if (!['video', 'broll', 'music', 'voiceover', 'captions'].includes(role) || !types[ext] || name.length > 240) throw new Error('Choose a supported video, audio or SRT file.');
+    if (role === 'captions' ? ext !== '.srt' : (isVideo ? !['.mp4', '.mov', '.mkv', '.webm', '.m4v'].includes(ext) : !['.wav', '.mp3', '.m4a', '.aac', '.flac', '.ogg', '.mp4', '.mov', '.webm'].includes(ext))) throw new Error('That file type does not match this upload slot.');
+    if(!incoming)await loadProject(id);
+    const max = role === 'captions' ? 2_000_000 : maxUploadGB * 1024 ** 3;
+    if (Number(req.headers?.['content-length']) > max) throw new Error('That file exceeds the upload limit.');
+    const assetId = randomUUID(), storageName = assetId + ext, file = join(location(id), 'media', storageName), temp = file + '.upload';
+    let bytes = 0;
+    try {
+      const limiter = new Transform({ transform(chunk, encoding, callback) { bytes += chunk.length; callback(bytes > max ? new Error('File exceeds the upload limit.') : null, chunk); } });
+      await pipeline(req, limiter, createWriteStream(temp, { flags: 'wx' }));
+      if (!bytes) throw new Error('The uploaded file is empty.');
+      let meta = {};
+      if (role === 'captions') {
+        const text = await readFile(temp, 'utf8');
+        if (!/\d{2}:\d{2}:\d{2}[,.]\d{3}\s+-->\s+\d{2}:\d{2}:\d{2}[,.]\d{3}/.test(text)) throw new Error('Use an SRT file with valid subtitle timestamps.');
+      } else {
+        meta = await probe(temp, role === 'broll');
+        if (isVideo && !meta.hasVideo) throw new Error('This file has no video stream.');
+        if (!isVideo && !meta.hasAudio) throw new Error('This file has no audio stream.');
+      }
+      if(incoming)check(await digest(temp)===incoming.hash&&await incoming.stable(),'Transfer changed. Waiting for a stable file.');
+      await rename(temp, file);
+      if (isVideo) await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-protocol_whitelist', 'file,pipe', '-ss', String(Math.min(meta.duration / 3, 1)), '-i', file, '-frames:v', '1', '-vf', 'scale=320:-2', '-threads', '1', join(location(id), 'thumbs', assetId + '.jpg')], { timeout: 30000 }).catch(() => {});
+      const attach = p => {
+        if (p.assets.length >= 200) throw new Error('This project already has 200 source files. Start another project.');
+        if (role === 'video' && p.clips.length >= 40) throw new Error('This draft already has 40 clips. Start another project or remove a clip from the sequence.');
+        p.assets.push({ id: assetId, name, role, storageName, bytes, createdAt: new Date().toISOString(), ...meta });
+        if (role === 'video') p.clips.push({ assetId, inSeconds: 0, outSeconds: meta.duration });
+        else if (role === 'broll') {
+          const cuts = p.settings.broll ??= [];
+          if (cuts.length >= 40) throw new Error('Remove a B-roll placement before adding another.');
+          if (meta.duration < 0.1) throw new Error('B-roll must be at least 0.1 seconds long.');
+          cuts.push({ assetId, sourceStart: 0, start: null, duration: Math.min(3, Math.floor(meta.duration * 1000) / 1000) });
+        } else if (role === 'captions') p.settings.captionsAssetId = assetId;
+        else {
+          const kind = role === 'voiceover' ? 'voice' : 'music';
+          const ids = audioIds(p.settings, kind);
+          if (ids.length >= 40) throw new Error('This audio sequence already has 40 files.');
+          p.settings[kind + 'Sequence'] = [...ids, assetId];
+          p.settings[kind + 'AssetId'] = ids[0] ?? assetId;
+        }
+        if (role === 'video') p.clips = sortSceneClips(p.clips, p.assets);
+      };
+      if(incoming){attach(incoming.project);return incoming.project;}
+      const project=await mutate(id,attach);
+      if(isVideo && Math.max(meta.displayWidth,meta.displayHeight)>960)proxies.schedule(id,project.assets.find(a=>a.id===assetId));
+      return project;
+    } catch (error) { await rm(temp, { force: true }); await rm(file, { force: true }); await rm(join(location(id), 'thumbs', assetId + '.jpg'), { force: true }); throw error; }
+  }
+  let stage='';
+  async function runRapid(id,t){
+    check(!closing&&!analysis,'Another analysis is running. Retry when it finishes.');
+    validateTemplate(t,studio.data);
+    const controller=analysis=new AbortController();
+    const signal=controller.signal;
+    mediaWork.set(id,(mediaWork.get(id)||0)+1);
+    try{
+      stage='Preparing preview files';
+      const p=await loadProject(id);
+      const ids=new Set([...p.clips,...(p.settings.broll??[])].map(c=>c.assetId));
+      const videos=p.assets.filter(a=>ids.has(a.id));
+      await Promise.all(videos.map(a=>proxies.schedule(id,a)));
+      signal.throwIfAborted();
+      let number=1;
+      if(t.campaignId&&!p.episode)for(const other of await readdir(dataDir)){
+        if(!uuid.test(other))continue;
+        const e=(await loadProject(other).catch(()=>null))?.episode;
+        if(e?.campaignId===t.campaignId)number=Math.max(number,e.number+1);
+      }
+      const apply=await planRapid(p,t,studio.data,location(id),signal,applySeries,number,msg=>{stage=msg;});
+      signal.throwIfAborted();
+      return await enqueue(id,false,null,target=>{
+        apply(target);
+        target.rapidTemplate=t.id;
+        target.rapidWarnings=videos.map(a=>proxies.warning(a)).filter(Boolean);
+      });
+    }finally{
+      stage='';analysis=null;
+      const remaining=mediaWork.get(id)-1;
+      if(remaining)mediaWork.set(id,remaining);else mediaWork.delete(id);
+    }
+  }
+  async function importVideo(t,name,stream,hash,receipt,stable){
+    const id=randomUUID(),now=new Date().toISOString();
+    const project={id,name:name.replace(/\.[^.]+$/,'').trim().slice(0,100)||'Recording',createdAt:now,updatedAt:now,
+      assets:[],clips:[],jobs:[],settings:{...defaults,aspect:t.aspect},rapidTemplate:t.id,inboxReceipt:receipt};
+    await mkdir(location(id));
+    try{
+      await mkdir(join(location(id),'media'));await mkdir(join(location(id),'thumbs'));
+      await ingest(id,stream,'video',name,{hash,stable,project});
+      await atomic(join(location(id),'project.json'),project);
+      proxies.schedule(id,project.assets[0]);
+      return project;
+    }catch(e){await rm(location(id),{recursive:true,force:true});throw e;}
+  }
+  const inbox=await openInbox({root:inboxRoot,dataDir,recovered,atomic,store:()=>studio.data,importVideo,runRapid,
+    interval:inboxInterval,maxBytes:maxUploadGB*1024**3,available:()=>!closing&&!analysis});
   const server = createServer(async (req, res) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('Referrer-Policy', 'no-referrer');
@@ -281,6 +391,10 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         }
       }
       if (req.method === 'GET' && pathname === '/api/status') { json(res, 200, { token, tools, maxUploadBytes: maxUploadGB * 1024 ** 3 }); return; }
+      if(pathname==='/api/rapid'){
+        if(req.method==='GET'){json(res,200,{...inbox.view(),stage});return;}
+        if(req.method==='POST'){json(res,200,await inbox.update(await body(req)));return;}
+      }
       if(pathname==='/api/smart/library'&&req.method==='GET'){
         const rows=[];
         for(const id of await readdir(dataDir))if(uuid.test(id)){
@@ -355,6 +469,14 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
         if (req.method === 'POST' && (action === 'assets' || action === 'interview-scan' || action === 'scan-section-pauses' || action === 'auto-captions')) {
           mediaProject = id;
           mediaWork.set(id, (mediaWork.get(id) || 0) + 1);
+        }
+        if(action==='rapid'&&req.method==='POST'){
+          const input=await body(req);
+          if(input.op==='undo'){json(res,200,publicProject(await mutate(id,undoRapid)));return;}
+          check(input.op==='draft'||input.op===undefined,'Unknown Rapid Edit operation.');
+          const t=inbox.find(input.id);
+          check(t,'Choose an available recording template.');
+          json(res,202,await runRapid(id,t));return;
         }
         if(action==='smart' && req.method==='GET'){
           const p=await loadProject(id),master=masterRecord(p,studio.data),state=publicSmart(p);
@@ -496,63 +618,25 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
           const controller = analysis = new AbortController();
           res.once('close', () => controller.abort());
           try {
-            const result = await scanTake(join(location(id),'media',a.storageName),a.duration,transcribe,controller.signal);
+            const result = await scanTake(join(location(id),'media',a.storageName),a.duration,transcribe,controller.signal,location(id));
             json(res,200,result);
           } finally { analysis = null; }
           return;
         }
         if (action === 'assets' && req.method === 'POST') {
           const role = url.searchParams.get('role'), name = url.searchParams.get('name') || '';
-          const ext = extname(name).toLowerCase();
-          const isVideo = role === 'video' || role === 'broll';
-          if (!['video', 'broll', 'music', 'voiceover', 'captions'].includes(role) || !types[ext] || name.length > 240) throw new Error('Choose a supported video, audio or SRT file.');
-          if (role === 'captions' ? ext !== '.srt' : (isVideo ? !['.mp4', '.mov', '.mkv', '.webm', '.m4v'].includes(ext) : !['.wav', '.mp3', '.m4a', '.aac', '.flac', '.ogg', '.mp4', '.mov', '.webm'].includes(ext))) throw new Error('That file type does not match this upload slot.');
-          await loadProject(id);
-          const max = role === 'captions' ? 2_000_000 : maxUploadGB * 1024 ** 3;
-          if (Number(req.headers['content-length']) > max) throw new Error('That file exceeds the upload limit.');
-          const assetId = randomUUID(), storageName = assetId + ext, file = join(location(id), 'media', storageName), temp = file + '.upload';
-          let bytes = 0;
-          try {
-            const limiter = new Transform({ transform(chunk, encoding, callback) { bytes += chunk.length; callback(bytes > max ? new Error('File exceeds the upload limit.') : null, chunk); } });
-            await pipeline(req, limiter, createWriteStream(temp, { flags: 'wx' }));
-            if (!bytes) throw new Error('The uploaded file is empty.');
-            let meta = {};
-            if (role === 'captions') {
-              const text = await readFile(temp, 'utf8');
-              if (!/\d{2}:\d{2}:\d{2}[,.]\d{3}\s+-->\s+\d{2}:\d{2}:\d{2}[,.]\d{3}/.test(text)) throw new Error('Use an SRT file with valid subtitle timestamps.');
-            } else {
-              meta = await probe(temp, role === 'broll');
-              if (isVideo && !meta.hasVideo) throw new Error('This file has no video stream.');
-              if (!isVideo && !meta.hasAudio) throw new Error('This file has no audio stream.');
-            }
-            await rename(temp, file);
-            if (isVideo) await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', '-protocol_whitelist', 'file,pipe', '-ss', String(Math.min(meta.duration / 3, 1)), '-i', file, '-frames:v', '1', '-vf', 'scale=320:-2', '-threads', '1', join(location(id), 'thumbs', assetId + '.jpg')], { timeout: 30000 }).catch(() => {});
-            const project = await mutate(id, p => {
-              if (p.assets.length >= 200) throw new Error('This project already has 200 source files. Start another project.');
-              if (role === 'video' && p.clips.length >= 40) throw new Error('This draft already has 40 clips. Start another project or remove a clip from the sequence.');
-              p.assets.push({ id: assetId, name, role, storageName, bytes, createdAt: new Date().toISOString(), ...meta });
-              if (role === 'video') p.clips.push({ assetId, inSeconds: 0, outSeconds: meta.duration });
-              else if (role === 'broll') {
-                const cuts = p.settings.broll ??= [];
-                if (cuts.length >= 40) throw new Error('Remove a B-roll placement before adding another.');
-                if (meta.duration < 0.1) throw new Error('B-roll must be at least 0.1 seconds long.');
-                cuts.push({ assetId, sourceStart: 0, start: null, duration: Math.min(3, Math.floor(meta.duration * 1000) / 1000) });
-              } else if (role === 'captions') p.settings.captionsAssetId = assetId;
-              else {
-                const kind = role === 'voiceover' ? 'voice' : 'music';
-                const ids = audioIds(p.settings, kind);
-                if (ids.length >= 40) throw new Error('This audio sequence already has 40 files.');
-                p.settings[kind + 'Sequence'] = [...ids, assetId];
-                p.settings[kind + 'AssetId'] = ids[0] ?? assetId;
-              }
-              if (role === 'video') p.clips = sortSceneClips(p.clips, p.assets);
-            }); json(res, 201, publicProject(project)); return;
-          } catch (error) { await rm(temp, { force: true }); await rm(file, { force: true }); await rm(join(location(id), 'thumbs', assetId + '.jpg'), { force: true }); throw error; }
+          json(res,201,publicProject(await ingest(id,req,role,name)));return;
         }
         const media = /^assets\/([a-f0-9-]{36})(?:\/(thumbnail))?$/.exec(action);
         if (media && ['GET', 'HEAD'].includes(req.method)) {
           const project = await loadProject(id), asset = project.assets.find(a => a.id === media[1]);
           if (!asset) { json(res, 404, { error: 'Source file not found.' }); return; }
+          if(!media[2]&&url.searchParams.has('preview')&&!url.searchParams.has('download')&&['video','broll'].includes(asset.role)){
+            const proxy=proxyPath(location(id),asset.id);
+            if(await stat(proxy).catch(()=>null)){await serveFile(req,res,proxy,'video/mp4');return;}
+            // Keep byte range requests on the same original while its proxy finishes.
+            res.writeHead(307,{'Location':pathname,'Cache-Control':'no-store'});res.end();return;
+          }
           await serveFile(req, res, media[2] ? join(location(id), 'thumbs', asset.id + '.jpg') : join(location(id), 'media', asset.storageName), media[2] ? 'image/jpeg' : types[extname(asset.storageName)], url.searchParams.has('download') ? asset.name : undefined); return;
         }
         if(action==='production' && req.method==='POST'){
@@ -674,6 +758,7 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
       if(pathname==='/fonts/headline-face.otf'&&['GET','HEAD'].includes(req.method)){await serveFile(req,res,headlineFace,'font/otf');return;}
       if(pathname==='/fonts/caption-face.ttf'&&['GET','HEAD'].includes(req.method)){await serveFile(req,res,captionFace,'font/ttf');return;}
       const staticFiles = {
+        '/rapid.js':['rapid.js','text/javascript'],
         '/smart':['smart.html','text/html; charset=utf-8'], '/smart.js':['smart.js','text/javascript'], '/smart.css':['smart.css','text/css'], '/smart-options.mjs':['../lib/smart-options.mjs','text/javascript'],
         '/production-ui.js':['production-ui.js','text/javascript'],
         '/caption-studio.mjs':['../lib/caption-studio.mjs','text/javascript'], '/caption-tools.js':['caption-tools.js','text/javascript'],
@@ -712,9 +797,10 @@ export async function createEditorApp({ dataDir = resolve(process.env.EDITOR_DAT
     }
   });
   server.requestTimeout = 0; server.timeout = 0;
-  return { server, tools, async close() {
+  return { server, tools, scanInbox:inbox.tick, async close() {
     closing = true; analysis?.abort(); active?.controller.abort();
     for (const item of queue.splice(0)) if (!item.plan.studio&&!item.plan.variation) await mutate(item.projectId, p => Object.assign(p.jobs.find(j => j.id === item.jobId), { status: 'failed', stage: 'Interrupted', error: 'The editor stopped. Generate a new draft to retry.' }));
+    await proxies.close();await inbox.close();
     await pumping; await Promise.all([...smartScans.values()].map(s=>s.task)); server.closeAllConnections(); await new Promise(resolveClose => server.close(resolveClose));
   } };
 }

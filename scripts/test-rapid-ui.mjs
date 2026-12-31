@@ -1,0 +1,44 @@
+import {chromium} from 'playwright';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {createEditorApp} from '../editor/server.mjs';
+import {run} from '../editor/lib/media.mjs';
+
+const root=await mkdtemp(join(tmpdir(),'rapid-browser-'));
+const app=await createEditorApp({dataDir:join(root,'data'),inboxRoot:join(root,'inbox')});
+let browser;
+try{
+  await new Promise(r=>app.server.listen(0,'127.0.0.1',r));
+  const base='http://127.0.0.1:'+app.server.address().port;
+  const media=join(root,'SC01.mp4');
+  await run('ffmpeg',['-v','error','-f','lavfi','-i','testsrc2=s=320x180:r=30:d=2','-f','lavfi','-i','sine=duration=2','-threads','1','-c:v','libx264',media]);
+  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH});
+  const page=await browser.newPage({viewport:{width:1440,height:920}});
+  const errors=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  await page.goto(base);
+  await page.click('#rapid-open');
+  await page.fill('#rapid-settings [name=name]','Founder updates');
+  await page.fill('#rapid-settings [name=folder]','DNY/Updates');
+  await page.uncheck('#rapid-settings [name=captions]');
+  await page.uncheck('#rapid-settings [name=pauses]');
+  if(process.env.RAPID_SCREENSHOTS)await page.screenshot({path:join(process.env.RAPID_SCREENSHOTS,'templates.png')});
+  await page.click('#rapid-settings [value=save]');
+  await page.click('#new-project');
+  await page.fill('#project-name','Founder updates');
+  await page.click('#project-form button[type=submit]');
+  await page.setInputFiles('#video-files',media);
+  await page.waitForSelector('.clip');
+  assert.equal(await page.locator('#rapid-bar option:checked').innerText(),'Founder updates');
+  if(process.env.RAPID_SCREENSHOTS)await page.screenshot({path:join(process.env.RAPID_SCREENSHOTS,'rapid.png')});
+  await page.click('#rapid-run');
+  await page.waitForSelector('video[src*="/jobs/"]',{timeout:90000});
+  await page.reload();
+  await page.waitForSelector('#rapid-undo');
+  await page.click('#rapid-undo');
+  await page.waitForSelector('#rapid-undo',{state:'detached'});
+  assert.deepEqual(errors,[]);
+  console.log('Rapid Edit template, upload, review and undo passed.');
+}finally{await browser?.close();await app.close();await rm(root,{recursive:true,force:true});}
