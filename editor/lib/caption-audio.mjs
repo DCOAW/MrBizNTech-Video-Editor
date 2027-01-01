@@ -1,5 +1,6 @@
+import {cachedSpeech} from './speech-cache.mjs';
 import { scanTake } from './interview-scan.mjs';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { run, probe } from './media.mjs';
@@ -37,14 +38,7 @@ export async function generateCaptions(edit,dir,voice,limit,signal) {
   const cwd=await mkdtemp(join(tmpdir(),'herk-captions-'));
   try {
     await speechWav(edit,dir,voice,join(cwd,'speech.wav'),signal);
-    try {
-      await run('whisper',['speech.wav','--model','base.en','--device','cpu','--fp16','False',
-        '--word_timestamps','True','--output_format','json','--verbose','False'],{cwd,signal,timeout:7200000});
-    } catch(e) {
-      if (e.message.startsWith('whisper is not installed')) throw new Error('Install openai-whisper on PATH and restart the editor, or import SRT / WebVTT.');
-      throw e;
-    }
-    const {segments}=JSON.parse(await readFile(join(cwd,'speech.json'),'utf8'));
+    const {segments}=await cachedSpeech(join(cwd,'speech.wav'),dir,signal);
     const cues=groupWords(segments.flatMap(s=>s.words??[]),limit,edit.plan.duration);
     if (!cues.length) throw new Error('No timed speech detected. Check the audio source or import subtitles.');
     if (cues.length>3000) throw new Error('More than 3,000 groups. Increase words per caption or split the edit.');

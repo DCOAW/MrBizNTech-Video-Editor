@@ -48,7 +48,7 @@ export async function streetAction(action, {p, button, file, api, saveNow, setBu
   else if (action === 'listen') {
     const video = document.querySelector('#source-video');
     document.querySelector('#source-name').textContent = 'Original take · listen in context';
-    video.src = '/api/projects/'+p.id+'/assets/'+i.assetId;
+    video.src = '/api/projects/'+p.id+'/assets/'+i.assetId+'?preview';
     document.querySelector('#source-dialog').showModal();
     video.currentTime = Math.max(0,Number(button.dataset.time)-.7);
     await video.play(); return;

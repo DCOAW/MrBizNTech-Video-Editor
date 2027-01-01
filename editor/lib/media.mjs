@@ -254,7 +254,7 @@ export async function renderProject({ project, plan, projectDir, jobId, outputDi
     filters.push(`[${mix}][sfx${i}]amix=inputs=2:duration=first:normalize=0[effect${i}]`);
     mix = 'effect'+i;
   }
-  filters.push(`[${mix}]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,${studio || layout || settings.branded?.layers.length ? finite : ''}atrim=duration=${d}[out]`);
+  filters.push(`[${mix}]loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,${studio || layout || settings.branded?.layers.length || plan.cleanup || plan.captionTrack ? finite : ''}atrim=duration=${d}[out]`);
   // Composite picture only, after transitions and before captions and titles.
   // The original audio graph and edit length never depend on the cutaways.
   let picture = '0:v:0';

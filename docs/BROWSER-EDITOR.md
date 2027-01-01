@@ -6,6 +6,8 @@ framing, transitions and volume; then renders a synced MP4 for review/download.
 Everything runs on the computer hosting the editor. No AI or generation API key
 is needed. The original HyperFrames workflows remain available separately.
 
+For one-click review drafts, recording templates and local brand inboxes, see the [Rapid Edit guide](RAPID-EDIT.md).
+
 For footage positioning, DNY layouts and social guides, see the [canvas layout guide](CANVAS-LAYOUT.md).
 
 To add reusable headers, footers, timed logos, headlines and CTAs, open the [branded content studio guide](BRANDED-CONTENT.md).
